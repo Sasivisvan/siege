@@ -13,7 +13,8 @@
     "test": "jest --runInBand",
     "eval:risk": "NODE_ENV=test tsx src/sim/evalRisk.ts",
     "eval:risk:update": "NODE_ENV=test tsx src/sim/evalRisk.ts --update",
-    "eval:set": "NODE_ENV=test tsx src/sim/evalRisk.ts --set"
+    "eval:set": "NODE_ENV=test tsx src/sim/evalRisk.ts --set",
+    "sim:check": "tsx src/sim/checkSet.ts"
   },
   "keywords": [
     "assessment",
