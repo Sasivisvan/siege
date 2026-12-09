@@ -30,4 +30,4 @@ ROC AUC (suspicious vs honest): **0.981** (v2). The original v1 additive weights
 | 60 | 1/90 | 63/180 |
 | 80 | 0/90 | 0/180 |
 
-Telemetry batch round trip (HMAC verify + insert + full risk recompute), in-process: p50 4.9 ms, p95 20.6 ms over 503 batches.
+Telemetry batch round trip (HMAC verify + insert + full risk recompute), in-process: p50 7.3 ms, p95 77.9 ms over 503 batches.

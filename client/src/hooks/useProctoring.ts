@@ -39,6 +39,8 @@ let modelsPromise: Promise<void> | null = null;
 let faceapi: any = null;
 let cocoSsdModel: any = null;
 let tfBackend = 'unknown';
+let modelsLoaded = false;
+const WARMUP_FRAMES = 3; // first inferences include WebGL shader compilation
 
 /** Load vision models once per page (shared across hook instances). */
 export function loadModels(): Promise<void> {
@@ -52,6 +54,7 @@ export function loadModels(): Promise<void> {
       await faceapi.nets.faceLandmark68Net.loadFromUri('/models');
       const cocoSsd = await import('@tensorflow-models/coco-ssd');
       cocoSsdModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      modelsLoaded = true;
     })().catch((err) => {
       modelsPromise = null;
       throw err;
@@ -206,6 +209,7 @@ export function useProctoring({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastPerfSample = Date.now();
+    let analysedFrames = 0;
 
     async function startWebcam() {
       try {
@@ -275,9 +279,10 @@ export function useProctoring({
       const video = videoRef.current;
       try {
         if (video) attachStream(video);
-        if (video && faceapi && modelsPromise && video.readyState >= 2) {
+        if (video && modelsLoaded && video.readyState >= 2) {
           const { faces, phones, timing } = await analyseFrame(video);
-          timingsRef.current.push(timing);
+          analysedFrames++;
+          if (analysedFrames > WARMUP_FRAMES) timingsRef.current.push(timing);
           if (timingsRef.current.length > 300) timingsRef.current.shift();
 
           let away = false;
@@ -294,7 +299,7 @@ export function useProctoring({
           setHeadAway(away);
           draw(video, faces, phones);
 
-          if (timingsRef.current.length % 5 === 0) setPerf(summariseTimings(timingsRef.current));
+          if (timingsRef.current.length && timingsRef.current.length % 5 === 0) setPerf(summariseTimings(timingsRef.current));
           if (Date.now() - lastPerfSample > PERF_SAMPLE_INTERVAL) {
             lastPerfSample = Date.now();
             emit('PERF_SAMPLE', summariseTimings(timingsRef.current) as unknown as Record<string, unknown>);

@@ -21,7 +21,7 @@ const serverEnv = {
   CORS_ORIGIN: process.env.CORS_ORIGIN || publicBase,
   ...(demo && { MONGODB_URI: 'memory', SEED_ON_START: 'true' }),
 };
-const clientEnv = { ...shared, API_PROXY_TARGET: `http://localhost:${serverPort}`, NEXT_PUBLIC_API_URL: '' };
+const clientEnv = { ...shared, API_PROXY_TARGET: `http://localhost:${serverPort}` };
 
 const procs = [
   // demo uses 'start' (no file watching): a restart would wipe the in-memory database

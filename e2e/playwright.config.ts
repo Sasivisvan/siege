@@ -12,7 +12,10 @@ export default defineConfig({
   timeout: 180_000,
   workers: 1,
   reporter: [['list']],
+  outputDir: path.join(__dirname, 'test-results'),
   use: {
+    // PW_CHANNEL=chrome uses the installed Google Chrome instead of Playwright's Chromium
+    ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}),
     baseURL: `http://localhost:${CLIENT_PORT}`,
     viewport: { width: 1400, height: 900 },
     permissions: ['camera'],
@@ -29,7 +32,7 @@ export default defineConfig({
     // production build of the client + in-memory, seeded API
     command: `node scripts/dev.mjs --demo --prod`,
     cwd: path.join(__dirname, '..'),
-    url: `http://localhost:${CLIENT_PORT}/login`,
+    url: `http://localhost:${SERVER_PORT}/api/health`, // API listens only after seeding
     timeout: 180_000,
     reuseExistingServer: !process.env.CI,
     env: { SERVER_PORT, CLIENT_PORT },

@@ -1,0 +1,77 @@
+{
+  "backend": "webgl",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "hardwareConcurrency": 8,
+  "runsPerCase": 20,
+  "modelLoadMs": 34881,
+  "overall": {
+    "frames": 120,
+    "p50": 102.3,
+    "p95": 135.6
+  },
+  "faceCountAccuracy": "6/6",
+  "cases": [
+    {
+      "name": "single face A (crop)",
+      "expectedFaces": 1,
+      "detectedFaces": 1,
+      "correct": true,
+      "faceP50": 69.8,
+      "phoneP50": 30.4,
+      "totalP50": 99.7,
+      "totalP95": 127.5
+    },
+    {
+      "name": "single face B (crop)",
+      "expectedFaces": 1,
+      "detectedFaces": 1,
+      "correct": true,
+      "faceP50": 73.5,
+      "phoneP50": 31.1,
+      "totalP50": 106.9,
+      "totalP95": 132.1
+    },
+    {
+      "name": "single face C (crop)",
+      "expectedFaces": 1,
+      "detectedFaces": 1,
+      "correct": true,
+      "faceP50": 64.6,
+      "phoneP50": 27.3,
+      "totalP50": 92.3,
+      "totalP95": 104.5
+    },
+    {
+      "name": "three people",
+      "expectedFaces": 3,
+      "detectedFaces": 3,
+      "correct": true,
+      "faceP50": 91.3,
+      "phoneP50": 33.3,
+      "totalP50": 125.3,
+      "totalP95": 137.7
+    },
+    {
+      "name": "four people",
+      "expectedFaces": 4,
+      "detectedFaces": 4,
+      "correct": true,
+      "faceP50": 95.7,
+      "phoneP50": 28.8,
+      "totalP50": 125.5,
+      "totalP95": 140.5
+    },
+    {
+      "name": "empty frame",
+      "expectedFaces": 0,
+      "detectedFaces": 0,
+      "correct": true,
+      "faceP50": 53.1,
+      "phoneP50": 31.7,
+      "totalP50": 86.3,
+      "totalP95": 100.7
+    }
+  ],
+  "measuredAt": "2026-12-09T16:12:57.462Z",
+  "harness": "Playwright, headless Google Chrome 158 (PW_CHANNEL=chrome), Apple M1, 8 GB RAM, shared with other jobs"
+}

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T15:42:25.521Z",
+  "generatedAt": "2026-12-09T16:13:59.556Z",
   "method": "Scripted sessions (server/src/sim/scenarios.ts, seeded PRNG) sent through the real API: POST /api/exams/:id/start, HMAC-signed POST /api/telemetry batches of 5, GET /api/sessions/:id/risk. In-memory MongoDB, single process.",
   "seed": 7,
   "sessions": 270,
@@ -160,8 +160,8 @@
   "suspiciousMin": 42,
   "telemetryBatchLatencyMs": {
     "batches": 503,
-    "p50": 4.9,
-    "p95": 20.6
+    "p50": 7.3,
+    "p95": 77.9
   },
-  "wallClockSeconds": 8
+  "wallClockSeconds": 15.7
 }

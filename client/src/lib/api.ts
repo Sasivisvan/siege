@@ -3,12 +3,14 @@
 // ============================================
 // Centralized fetch wrapper with auth headers.
 // Calls go to same-origin /api/* (proxied to the server by
-// next.config.mjs) unless NEXT_PUBLIC_API_URL is set.
+// src/app/api/[...path]/route.ts) unless NEXT_PUBLIC_API_ORIGIN is set.
 // ============================================
 
 import { sebHeaders } from '@/lib/seb';
 
-const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? '';
+// Optional cross-origin API base. The old NEXT_PUBLIC_API_URL is deliberately ignored:
+// same-origin /api is required for Safe Exam Browser request hashes.
+const baseUrl = process.env.NEXT_PUBLIC_API_ORIGIN ?? '';
 
 /** Error carrying the server's machine-readable code (e.g. SEB_REQUIRED). */
 export class ApiError extends Error {

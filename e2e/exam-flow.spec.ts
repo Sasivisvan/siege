@@ -31,6 +31,8 @@ async function examIds(page: Page, token: string) {
 }
 
 test('candidate takes a proctored exam and the reviewer sees the evidence', async ({ page }) => {
+  page.on('pageerror', (err) => console.log('[pageerror]', err.message));
+  page.on('console', (msg) => msg.type() === 'error' && console.log('[console.error]', msg.text()));
   const token = await loginAs(page, 'candidate@siege.dev');
   const ids = await examIds(page, token);
 
@@ -77,11 +79,18 @@ test('candidate takes a proctored exam and the reviewer sees the evidence', asyn
     document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
 
-  // Let the proctoring loop analyse webcam frames (models load in the browser)
+  // Let the proctoring loop analyse webcam frames (models load in the browser).
+  // The fake webcam clip loops: 6 s one face, 4 s four faces, 4 s empty.
+  const facesSeen = new Set<number>();
   await expect.poll(
-    async () => page.evaluate(() => (window as any).__siegeProctoring?.perf?.frames ?? 0),
-    { timeout: 120_000, intervals: [2000] }
-  ).toBeGreaterThanOrEqual(10);
+    async () => {
+      const s = await page.evaluate(() => (window as any).__siegeProctoring);
+      if (s?.modelsReady) facesSeen.add(s.facesCount);
+      return s?.perf?.frames ?? 0;
+    },
+    { timeout: 120_000, intervals: [1000] }
+  ).toBeGreaterThanOrEqual(20);
+  console.log('face counts seen during the exam:', [...facesSeen].sort().join(','));
   const perf = await page.evaluate(() => (window as any).__siegeProctoring.perf);
   console.log('in-exam vision latency', JSON.stringify(perf));
 
@@ -102,7 +111,8 @@ test('candidate takes a proctored exam and the reviewer sees the evidence', asyn
   await expect(page.getByTestId('risk-breakdown')).toContainText('Not in Safe Exam Browser');
   await expect(page.getByTestId('risk-breakdown')).toContainText('Copy / paste');
   await expect(page.getByTestId('timeline')).toContainText('COPY_PASTE');
-  await page.screenshot({ path: 'test-results/review-live-session.png', fullPage: true });
+  console.log('reviewer risk breakdown:', (await page.getByTestId('risk-breakdown').innerText()).replace(/\n/g, ' | '));
+  await page.screenshot({ path: test.info().outputPath('review-live-session.png'), fullPage: true });
 
   await page.getByRole('button', { name: 'Clear candidate' }).click();
   await expect(page.getByTestId('decision')).toContainText('Current: cleared');

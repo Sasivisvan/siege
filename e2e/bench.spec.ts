@@ -11,7 +11,7 @@ test('vision benchmark', async ({ page }) => {
   await expect(page.locator('#bench-status')).toHaveText('done', { timeout: 170_000 });
   const result = JSON.parse((await page.locator('#bench-result').textContent()) ?? '{}');
   result.measuredAt = new Date().toISOString();
-  result.harness = 'Playwright headless Chromium on the developer machine (see README for hardware)';
+  result.harness = `Playwright ${process.env.PW_CHANNEL ?? 'chromium'} headless`;
   const out = path.join(__dirname, '..', 'docs', 'results', 'vision_bench.json');
   fs.writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));

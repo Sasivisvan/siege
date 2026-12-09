@@ -198,7 +198,13 @@ export function ExamWorkspace({ examId }: { examId: string }) {
       setStatus('submitting');
       try {
         // save everything that is still pending, then flush proctoring events
-        await Promise.all(Object.entries(answers).map(([qid, v]) => saveAnswer(qid, v)));
+        // (untouched starter code is not an answer)
+        const touched = Object.entries(answers).filter(([qid, v]) => {
+          if (typeof v === 'number') return true;
+          const q = exam.questions.find((x) => x.id === qid);
+          return v.code.trim() !== '' && v.code !== (q?.starterCode?.[v.language] ?? '');
+        });
+        await Promise.all(touched.map(([qid, v]) => saveAnswer(qid, v)));
         await proctoring.finish();
         const res = await apiFetch<{ data: { session: { score?: number; maxScore?: number } } }>(
           `/api/exams/${exam.id}/submit`,
