@@ -15,6 +15,24 @@ export interface ISessionDocument extends Document {
   riskScore: number;
   lastHeartbeat: Date;
   hmacSecret: string;
+  isFlagged: boolean;
+  riskLevel: string;
+  score?: number;
+  maxScore?: number;
+  seb: {
+    mode: 'off' | 'optional' | 'required';
+    detected: boolean;
+    verified: boolean;
+    method?: 'header-config-key' | 'header-browser-exam-key' | 'js-api' | null;
+    version?: string;
+    checkedAt?: Date;
+  };
+  review: {
+    decision: 'pending' | 'cleared' | 'confirmed';
+    notes?: string;
+    reviewerId?: mongoose.Types.ObjectId;
+    reviewedAt?: Date;
+  };
 }
 
 const sessionSchema = new Schema<ISessionDocument>(
@@ -55,6 +73,26 @@ const sessionSchema = new Schema<ISessionDocument>(
       type: String,
       required: true,
       select: false, // Don't return by default (security)
+    },
+    // Set when the risk score crosses the review threshold. Kept separate from
+    // `status` so a flagged candidate can still finish and submit the exam.
+    isFlagged: { type: Boolean, default: false },
+    riskLevel: { type: String, default: 'clean' },
+    score: { type: Number },
+    maxScore: { type: Number },
+    seb: {
+      mode: { type: String, enum: ['off', 'optional', 'required'], default: 'off' },
+      detected: { type: Boolean, default: false },
+      verified: { type: Boolean, default: false },
+      method: { type: String, default: null },
+      version: { type: String },
+      checkedAt: { type: Date },
+    },
+    review: {
+      decision: { type: String, enum: ['pending', 'cleared', 'confirmed'], default: 'pending' },
+      notes: { type: String },
+      reviewerId: { type: Schema.Types.ObjectId, ref: 'User' },
+      reviewedAt: { type: Date },
     },
   },
   {

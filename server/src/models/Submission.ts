@@ -8,7 +8,21 @@ export interface ISubmissionDocument extends Document {
   sessionId: mongoose.Types.ObjectId;
   questionId: mongoose.Types.ObjectId;
   code?: string;
+  language?: string;
   selectedOption?: number;
+  testResults?: Array<{
+    index: number;
+    hidden: boolean;
+    passed: boolean;
+    status: string;
+    durationMs: number;
+    input?: string;
+    expectedOutput?: string;
+    actualOutput?: string;
+    stderr?: string;
+  }>;
+  passedCount?: number;
+  totalCount?: number;
   submittedAt: Date;
   score?: number;
   plagiarismScore?: number;
@@ -36,7 +50,18 @@ const submissionSchema = new Schema<ISubmissionDocument>(
     },
     code: {
       type: String,
+      maxlength: 100_000,
     },
+    language: {
+      type: String,
+      enum: ['javascript', 'python'],
+    },
+    testResults: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    passedCount: { type: Number },
+    totalCount: { type: Number },
     selectedOption: {
       type: Number,
     },

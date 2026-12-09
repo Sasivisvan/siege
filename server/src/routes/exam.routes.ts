@@ -9,11 +9,55 @@ import { Exam } from '../models/Exam.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler, AppError } from '../middleware/errorHandler.js';
-import { startExamSession, submitExamSession } from '../services/examService.js';
+import { startExamSession, submitExamSession, assertCandidateCanAccess } from '../services/examService.js';
 import { checkPlagiarism } from '../services/plagiarism.js';
 import { Submission } from '../models/Submission.js';
 import { Classroom } from '../models/Classroom.js';
 import type { AuthenticatedRequest } from '../types/index.js';
+import { enforceSeb } from '../services/seb/config.js';
+import { sha256Hex } from '../services/seb/keys.js';
+
+/**
+ * Normalise the SEB block of exam settings from a recruiter's request:
+ * the plain quit password is hashed (SEB's hashedQuitPassword is a SHA-256
+ * hex digest) and never stored.
+ */
+function normaliseSettings(settings: any, previous?: any): any {
+  if (!settings || typeof settings !== 'object') return settings;
+  const out = { ...settings };
+  if (settings.seb && typeof settings.seb === 'object') {
+    const prev = previous?.seb ?? {};
+    const seb: Record<string, unknown> = {
+      mode: ['off', 'optional', 'required'].includes(settings.seb.mode) ? settings.seb.mode : prev.mode ?? 'off',
+      allowedUrls: Array.isArray(settings.seb.allowedUrls)
+        ? settings.seb.allowedUrls.map(String).filter(Boolean).slice(0, 20)
+        : prev.allowedUrls ?? [],
+      browserExamKeys: Array.isArray(settings.seb.browserExamKeys)
+        ? settings.seb.browserExamKeys.map((k: unknown) => String(k).trim().toLowerCase()).filter((k: string) => /^[0-9a-f]{64}$/.test(k))
+        : prev.browserExamKeys ?? [],
+      quitPasswordHash: prev.quitPasswordHash,
+    };
+    if (typeof settings.seb.quitPassword === 'string' && settings.seb.quitPassword) {
+      seb.quitPasswordHash = sha256Hex(settings.seb.quitPassword);
+    }
+    out.seb = seb;
+  }
+  return out;
+}
+
+/** Strip answers, hidden tests and SEB secrets for candidate views. */
+function candidateView(exam: any) {
+  const json = exam.toJSON();
+  json.questions = (json.questions ?? []).map((q: any) => {
+    const { correctOption, testCases, rubric, ...rest } = q;
+    return {
+      ...rest,
+      testCases: (testCases ?? []).filter((t: any) => !t.isHidden).map((t: any) => ({ input: t.input, expectedOutput: t.expectedOutput })),
+    };
+  });
+  if (json.settings?.seb) json.settings.seb = { mode: json.settings.seb.mode };
+  return json;
+}
 
 /** Strip all HTML tags from user-provided text fields to prevent stored XSS */
 function sanitizeText(text: string): string {
@@ -41,6 +85,10 @@ router.post(
     body('questions.*.title').notEmpty().withMessage('Question title is required'),
     body('questions.*.description').notEmpty().withMessage('Question description is required'),
     body('questions.*.points').isInt({ min: 1 }).withMessage('Points must be at least 1'),
+    body('questions.*.languages').optional().isArray().withMessage('languages must be an array'),
+    body('questions.*.languages.*').optional().isIn(['javascript', 'python']).withMessage('Unsupported language'),
+    body('questions.*.testCases').optional().isArray({ max: 50 }).withMessage('testCases must be an array (max 50)'),
+    body('settings.seb.mode').optional().isIn(['off', 'optional', 'required']).withMessage('SEB mode must be off, optional or required'),
   ]),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { classroomId, ...examData } = req.body;
@@ -56,6 +104,7 @@ router.post(
 
     const exam = await Exam.create({
       ...examData,
+      settings: normaliseSettings(examData.settings),
       title: sanitizeText(examData.title),
       description: sanitizeText(examData.description),
       questions: examData.questions?.map((q: any) => ({
@@ -108,19 +157,21 @@ router.get(
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     // Candidates get a stripped version — use projection for defense-in-depth
     if (req.user!.role === 'candidate') {
-      const exam = await Exam.findById(req.params.examId)
-        .select('-questions.correctOption -questions.testCases');
+      const exam = await Exam.findById(req.params.examId);
       if (!exam) {
         throw new AppError('Exam not found', 404);
       }
-      // Re-add only visible test cases via service layer (examService handles this at start)
-      res.status(200).json({ success: true, data: { exam } });
+      await assertCandidateCanAccess(exam, req.user!.userId);
+      res.status(200).json({ success: true, data: { exam: candidateView(exam) } });
       return;
     }
 
     const exam = await Exam.findById(req.params.examId);
     if (!exam) {
       throw new AppError('Exam not found', 404);
+    }
+    if (req.user!.role !== 'admin' && exam.createdBy.toString() !== req.user!.userId) {
+      throw new AppError('Unauthorized: you do not own this exam', 403);
     }
 
     res.status(200).json({ success: true, data: { exam } });
@@ -137,13 +188,25 @@ router.put(
   authorize('recruiter', 'admin'),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     // Whitelist mutable fields to prevent NoSQL injection / field overwrite
-    const { title, description, duration, questions, settings } = req.body;
+    const { title, description, duration, questions, settings, isPublished, scheduledStart, scheduledEnd } = req.body;
+    const existing = await Exam.findOne({ _id: req.params.examId, createdBy: req.user!.userId });
+    if (!existing) {
+      throw new AppError('Exam not found or unauthorized', 404);
+    }
     const allowedUpdates: Record<string, unknown> = {};
+    if (isPublished !== undefined) allowedUpdates.isPublished = !!isPublished;
+    if (scheduledStart !== undefined) allowedUpdates.scheduledStart = scheduledStart || null;
+    if (scheduledEnd !== undefined) allowedUpdates.scheduledEnd = scheduledEnd || null;
     if (title !== undefined) allowedUpdates.title = title;
     if (description !== undefined) allowedUpdates.description = description;
     if (duration !== undefined) allowedUpdates.duration = duration;
     if (questions !== undefined) allowedUpdates.questions = questions;
-    if (settings !== undefined) allowedUpdates.settings = settings;
+    if (settings !== undefined) {
+      allowedUpdates.settings = normaliseSettings(
+        { ...existing.toObject().settings, ...settings },
+        existing.toObject().settings
+      );
+    }
 
     const exam = await Exam.findOneAndUpdate(
       { _id: req.params.examId, createdBy: req.user!.userId },
@@ -190,7 +253,12 @@ router.post(
   authenticate,
   authorize('candidate'),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const result = await startExamSession(req.params.examId, req.user!.userId);
+    const exam = await Exam.findById(req.params.examId);
+    if (!exam) {
+      throw new AppError('Exam not found', 404);
+    }
+    const sebCheck = enforceSeb(req, exam);
+    const result = await startExamSession(req.params.examId, req.user!.userId, sebCheck, exam);
 
     res.status(201).json({
       success: true,
@@ -211,6 +279,11 @@ router.post(
     body('sessionId').notEmpty().withMessage('Session ID is required'),
   ]),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const exam = await Exam.findById(req.params.examId);
+    if (!exam) {
+      throw new AppError('Exam not found', 404);
+    }
+    enforceSeb(req, exam);
     const session = await submitExamSession(
       req.body.sessionId,
       req.user!.userId

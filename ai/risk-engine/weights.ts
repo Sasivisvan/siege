@@ -133,8 +133,10 @@ export const RISK_SIGNALS: Record<string, RiskSignal> = {
     phrase: 'stopped sending heartbeats',
   },
   SEB_INVALID: {
+    // Not a hard violation: a stale .seb file (exam edited after download)
+    // also produces mismatching keys. The request is refused either way.
     label: 'Invalid SEB keys', category: 'integrity', kind: 'count',
-    cap: 100, scale: 1, hard: true,
+    cap: 60, scale: 1,
     phrase: 'sent Safe Exam Browser keys that did not match this exam',
   },
   API_MANIPULATION: {

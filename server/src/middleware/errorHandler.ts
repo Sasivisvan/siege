@@ -14,10 +14,16 @@ import { Request, Response, NextFunction } from 'express';
 export class AppError extends Error {
   public readonly statusCode: number;
   public readonly isOperational: boolean;
+  /** Machine-readable error code for the client (e.g. SEB_REQUIRED). */
+  public readonly code?: string;
+  /** Extra data the client needs to react (e.g. a SEB launch link). */
+  public readonly details?: Record<string, unknown>;
 
-  constructor(message: string, statusCode: number = 500) {
+  constructor(message: string, statusCode: number = 500, code?: string, details?: Record<string, unknown>) {
     super(message);
     this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
     this.isOperational = true;
     Object.setPrototypeOf(this, AppError.prototype);
     Error.captureStackTrace(this, this.constructor);
@@ -52,20 +58,24 @@ export function globalErrorHandler(
   const statusCode = err instanceof AppError ? err.statusCode : 500;
   const isOperational = err instanceof AppError ? err.isOperational : false;
 
+  const isTest = process.env.NODE_ENV === 'test';
+
   // Log the error
   if (!isOperational) {
     console.error('🔥 UNEXPECTED ERROR:', err);
-  } else {
+  } else if (!isTest) {
     console.error(`⚠️  ${statusCode} — ${err.message}`);
   }
 
   // Send response
-  const isDev = process.env.NODE_ENV !== 'production';
+  const isDev = process.env.NODE_ENV !== 'production' && !isTest;
 
   res.status(statusCode).json({
     success: false,
     error: {
       message: isOperational || isDev ? err.message : 'Internal server error',
+      ...(err instanceof AppError && err.code && { code: err.code }),
+      ...(err instanceof AppError && err.details && { details: err.details }),
       ...(isDev && { stack: err.stack }),
     },
   });

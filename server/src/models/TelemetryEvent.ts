@@ -4,6 +4,7 @@
 
 import mongoose, { Schema, Document } from 'mongoose';
 import type { TelemetryEventType } from '../types/index.js';
+import { KNOWN_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
 
 export interface ITelemetryEventDocument extends Document {
   sessionId: mongoose.Types.ObjectId;
@@ -38,20 +39,7 @@ const telemetryEventSchema = new Schema<ITelemetryEventDocument>(
     },
     eventType: {
       type: String,
-      enum: [
-        'TAB_SWITCH',
-        'COPY_PASTE',
-        'FACE_MISSING',
-        'MULTIPLE_FACES',
-        'KEYSTROKE_ANOMALY',
-        'HEARTBEAT',
-        'LIVENESS_FAIL',
-        'FULLSCREEN_EXIT',
-        'API_MANIPULATION',
-        'HEARTBEAT_TIMEOUT',
-        'PHONE_DETECTED',
-        'HEAD_AWAY',
-      ],
+      enum: KNOWN_EVENT_TYPES,
       required: true,
     },
     metadata: {

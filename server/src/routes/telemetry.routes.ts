@@ -13,6 +13,9 @@ import { validate } from '../middleware/validate.js';
 import { asyncHandler, AppError } from '../middleware/errorHandler.js';
 import { recalculateSessionRisk } from '../services/riskEngine.js';
 import type { AuthenticatedRequest } from '../types/index.js';
+import { Exam } from '../models/Exam.js';
+import { enforceSeb } from '../services/seb/config.js';
+import { KNOWN_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
 
 const router = Router();
 
@@ -26,8 +29,8 @@ router.post(
   authenticate,
   validate([
     body('sessionId').notEmpty().withMessage('sessionId is required'),
-    body('events').isArray({ min: 1 }).withMessage('events array is required'),
-    body('events.*.eventType').notEmpty().withMessage('Each event must have an eventType'),
+    body('events').isArray({ min: 1, max: 500 }).withMessage('events array (1-500) is required'),
+    body('events.*.eventType').isIn(KNOWN_EVENT_TYPES).withMessage('Unknown eventType'),
     body('events.*.timestamp').isNumeric().withMessage('Each event must have a timestamp'),
   ]),
   verifyHMAC,
@@ -39,6 +42,8 @@ router.post(
     if (!session) {
       throw new AppError('Session not found', 404);
     }
+    const exam = await Exam.findById(session.examId).select('settings');
+    if (exam) enforceSeb(req, exam);
 
     // Bulk-insert telemetry events
     const telemetryDocs = events.map((event: {
@@ -70,6 +75,7 @@ router.post(
       data: {
         received: events.length,
         sessionRisk: riskScore.totalRisk,
+        level: riskScore.level,
       },
     });
   })

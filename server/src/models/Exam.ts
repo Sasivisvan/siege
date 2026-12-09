@@ -32,10 +32,36 @@ const questionSchema = new Schema(
     correctOption: { type: Number },       // Index of correct option
     testCases: [testCaseSchema],           // For coding
     rubric: { type: String },              // For theoretical questions (grading criteria)
+    languages: {                           // For coding: languages the candidate may use
+      type: [{ type: String, enum: ['javascript', 'python'] }],
+      default: undefined,
+    },
+    starterCode: { type: Schema.Types.Mixed }, // For coding: { javascript?: string, python?: string }
     points: { type: Number, required: true, min: 1 },
     timeLimit: { type: Number },           // Per-question time limit (seconds)
   },
   { _id: true }
+);
+
+// --- Subdocument: Safe Exam Browser settings ---
+
+const sebSettingsSchema = new Schema(
+  {
+    // off: normal browser only; optional: SEB verified when present, absence is
+    // a (small) risk factor; required: exam API refuses requests without valid
+    // SEB keys.
+    mode: { type: String, enum: ['off', 'optional', 'required'], default: 'off' },
+    // SHA-256 hex of the quit password, exactly as SEB's hashedQuitPassword key.
+    quitPasswordHash: { type: String },
+    // Extra URL filter "allow" expressions (SEB wildcard syntax).
+    allowedUrls: { type: [String], default: [] },
+    // Browser Exam Keys copied from SEB (one per SEB version/platform). Used to
+    // validate X-SafeExamBrowser-RequestHash.
+    browserExamKeys: { type: [String], default: [] },
+    // Config Key of the .seb file the server generated for this exam.
+    configKey: { type: String },
+  },
+  { _id: false }
 );
 
 // --- Subdocument: Exam Settings ---
@@ -48,6 +74,7 @@ const examSettingsSchema = new Schema(
     tabSwitchLimit: { type: Number, default: 3 },
     randomizeQuestions: { type: Boolean, default: false },
     showRiskToCandidate: { type: Boolean, default: false },
+    seb: { type: sebSettingsSchema, default: () => ({}) },
   },
   { _id: false }
 );
@@ -72,6 +99,8 @@ export interface IExamDocument extends Document {
       isHidden: boolean;
     }>;
     rubric?: string;
+    languages?: string[];
+    starterCode?: Record<string, string>;
     points: number;
     timeLimit?: number;
   }>;
@@ -84,6 +113,13 @@ export interface IExamDocument extends Document {
     tabSwitchLimit: number;
     randomizeQuestions: boolean;
     showRiskToCandidate: boolean;
+    seb: {
+      mode: 'off' | 'optional' | 'required';
+      quitPasswordHash?: string;
+      allowedUrls: string[];
+      browserExamKeys: string[];
+      configKey?: string;
+    };
   };
   scheduledStart?: Date;
   scheduledEnd?: Date;

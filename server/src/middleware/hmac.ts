@@ -52,7 +52,7 @@ export async function verifyHMAC(
       throw new AppError('Session does not belong to this user', 403);
     }
 
-    if (session.status !== 'active') {
+    if (session.status !== 'active' && session.status !== 'flagged') {
       throw new AppError(`Session is ${session.status}. Cannot accept telemetry.`, 400);
     }
 
@@ -88,9 +88,11 @@ export async function verifyHMAC(
         },
       });
 
-      // Set risk to maximum
+      // Set risk to maximum and queue for review (the session stays open so
+      // the reviewer sees what happened next)
       session.riskScore = 100;
-      session.status = 'flagged';
+      session.riskLevel = 'critical';
+      session.isFlagged = true;
       await session.save();
 
       throw new AppError('Invalid HMAC signature. Session flagged.', 403);

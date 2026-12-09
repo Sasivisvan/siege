@@ -89,19 +89,7 @@ export interface ISession {
 
 // --- Telemetry ---
 
-export type TelemetryEventType =
-  | 'TAB_SWITCH'
-  | 'COPY_PASTE'
-  | 'FACE_MISSING'
-  | 'MULTIPLE_FACES'
-  | 'KEYSTROKE_ANOMALY'
-  | 'HEARTBEAT'
-  | 'LIVENESS_FAIL'
-  | 'FULLSCREEN_EXIT'
-  | 'API_MANIPULATION'
-  | 'HEARTBEAT_TIMEOUT'
-  | 'PHONE_DETECTED'
-  | 'HEAD_AWAY';
+export type TelemetryEventType = string; // see ai/risk-engine/weights.ts (KNOWN_EVENT_TYPES)
 
 export interface ITelemetryEvent {
   sessionId: string;
@@ -125,16 +113,14 @@ export interface TelemetryResponse {
 
 // --- Risk ---
 
-export interface RiskBreakdown {
-  eventType: TelemetryEventType;
-  count: number;
-  contributedRisk: number;
-  maxRisk: number;
-}
+export type { RiskBreakdown } from '../../../ai/risk-engine/index.js';
+import type { RiskBreakdown, RiskLevel } from '../../../ai/risk-engine/index.js';
 
 export interface RiskScore {
   sessionId: string;
   totalRisk: number;
+  level: RiskLevel;
+  flagged: boolean;
   breakdown: RiskBreakdown[];
   explanation: string;
   lastUpdated: number;
@@ -186,32 +172,19 @@ export interface AuthenticatedRequest extends Request {
 
 // --- Risk Weights ---
 
-export interface RiskWeight {
-  perEvent: number;
-  cap: number;
-}
+export { RISK_WEIGHTS, RISK_SIGNALS, RISK_BANDS } from '../../../ai/risk-engine/index.js';
+export type { RiskWeight } from '../../../ai/risk-engine/index.js';
 
-export const RISK_WEIGHTS: Record<string, RiskWeight> = {
-  TAB_SWITCH:        { perEvent: 15, cap: 45 },
-  COPY_PASTE:        { perEvent: 20, cap: 60 },
-  FACE_MISSING:      { perEvent: 30, cap: 60 },
-  MULTIPLE_FACES:    { perEvent: 50, cap: 100 },
-  KEYSTROKE_ANOMALY: { perEvent: 10, cap: 30 },
-  LIVENESS_FAIL:     { perEvent: 40, cap: 40 },
-  FULLSCREEN_EXIT:   { perEvent: 15, cap: 45 },
-  API_MANIPULATION:  { perEvent: 100, cap: 100 },
-  PHONE_DETECTED:    { perEvent: 80, cap: 100 },
-  HEAD_AWAY:         { perEvent: 30, cap: 60 },
-};
-
+/** Backwards-compatible thresholds (used by analytics). */
 export const RISK_THRESHOLDS = {
-  LOW: 25,
-  MEDIUM: 50,
-  HIGH: 75,
-  CRITICAL: 90,
+  LOW: 20,
+  MEDIUM: 40,
+  HIGH: 60,
+  CRITICAL: 80,
 } as const;
 
 // --- Timing Constants ---
 
-export const HEARTBEAT_TIMEOUT_MS = 35_000;  // 35 seconds
+// Browsers throttle timers in background tabs, so allow ~3 missed beats.
+export const HEARTBEAT_TIMEOUT_MS = 90_000;  // 90 seconds
 export const HEARTBEAT_CHECK_INTERVAL_MS = 15_000; // Check every 15 seconds

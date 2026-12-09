@@ -1,18 +1,26 @@
 // ============================================
-// SIEGE Server — Rate Limiter
+// SIEGE Server — Rate Limiters
+// ============================================
+// Limits are configurable through env. The general limit
+// must comfortably cover one candidate's exam traffic
+// (telemetry every 10 s, heartbeat every 30 s, autosave,
+// code runs), so telemetry has its own limiter and is
+// excluded from the general one.
 // ============================================
 
 import rateLimit from 'express-rate-limit';
+import { env } from '../config/env.js';
+
+const skipInTests = () => env.IS_TEST;
 
 /**
- * Auth endpoints: 5 requests per 15 minutes per IP.
- * Prevents brute-force login attacks.
+ * Auth endpoints, keyed by IP + email to slow down brute force.
  */
 export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5,
+  windowMs: 15 * 60 * 1000,
+  max: env.RATE_LIMIT_AUTH,
+  skip: skipInTests,
   keyGenerator: (req) => {
-    // Key by IP + email (if present) to prevent distributed brute force
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const email = req.body?.email ? String(req.body.email).toLowerCase() : 'no-email';
     return `${ip}_${email}`;
@@ -27,11 +35,11 @@ export const authLimiter = rateLimit({
 
 /**
  * Telemetry endpoint: 20 requests per 10 seconds per IP.
- * Allows normal batching but blocks flooding.
  */
 export const telemetryLimiter = rateLimit({
-  windowMs: 10 * 1000, // 10 seconds
+  windowMs: 10 * 1000,
   max: 20,
+  skip: skipInTests,
   message: {
     success: false,
     error: { message: 'Too many telemetry requests. Slow down.' },
@@ -41,11 +49,27 @@ export const telemetryLimiter = rateLimit({
 });
 
 /**
- * General API: 100 requests per 15 minutes per IP.
+ * Code execution: 30 runs per minute per IP (each run spawns processes).
+ */
+export const sandboxLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  skip: skipInTests,
+  message: {
+    success: false,
+    error: { message: 'Too many code runs. Wait a moment and try again.' },
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
+ * General API limit (telemetry is excluded; it has its own limiter).
  */
 export const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100,
+  windowMs: 15 * 60 * 1000,
+  max: env.RATE_LIMIT_GENERAL,
+  skip: (req) => skipInTests() || req.path.startsWith('/telemetry'),
   message: {
     success: false,
     error: { message: 'Too many requests. Try again later.' },

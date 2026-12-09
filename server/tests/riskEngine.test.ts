@@ -8,8 +8,7 @@ let mongoServer: MongoMemoryServer;
 
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
-  const mongoUri = mongoServer.getUri();
-  await mongoose.connect(mongoUri);
+  await mongoose.connect(mongoServer.getUri());
 });
 
 afterAll(async () => {
@@ -22,83 +21,62 @@ afterEach(async () => {
   await Session.deleteMany({});
 });
 
-describe('recalculateSessionRisk', () => {
-  it('should return 0 risk for a clean session', async () => {
-    const session = await Session.create({
-      examId: new mongoose.Types.ObjectId(),
-      candidateId: new mongoose.Types.ObjectId(),
-      startedAt: new Date(),
-      status: 'active',
-      riskScore: 0,
-      hmacSecret: 'secret'
-    });
+async function newSession() {
+  return Session.create({
+    examId: new mongoose.Types.ObjectId(),
+    candidateId: new mongoose.Types.ObjectId(),
+    hmacSecret: 'secret',
+  });
+}
 
+async function addEvents(session: any, events: Array<{ eventType: string; metadata?: Record<string, unknown> }>) {
+  await TelemetryEvent.insertMany(
+    events.map((e, i) => ({
+      sessionId: session._id, candidateId: session.candidateId, examId: session.examId,
+      timestamp: 1_000 + i, eventType: e.eventType, metadata: e.metadata ?? {},
+    }))
+  );
+}
+
+describe('recalculateSessionRisk', () => {
+  it('returns 0 / clean for a session without events', async () => {
+    const session = await newSession();
     const result = await recalculateSessionRisk(session._id.toString());
     expect(result.totalRisk).toBe(0);
+    expect(result.level).toBe('clean');
     expect(result.breakdown).toHaveLength(0);
     expect(result.explanation).toContain('Clean');
   });
 
-  it('should accumulate risk and cap it per event type (TAB_SWITCH)', async () => {
-    const session = await Session.create({
-      examId: new mongoose.Types.ObjectId(),
-      candidateId: new mongoose.Types.ObjectId(),
-      startedAt: new Date(),
-      status: 'active',
-      riskScore: 0,
-      hmacSecret: 'secret'
-    });
-
-    // 4 TAB_SWITCH events. Each is 15. Total = 60, but cap is 45.
-    const events = Array.from({ length: 4 }).map(() => ({
-      sessionId: session._id,
-      candidateId: session.candidateId,
-      examId: session.examId,
-      timestamp: Date.now(),
-      eventType: 'TAB_SWITCH',
-      metadata: {}
-    }));
-
-    await TelemetryEvent.insertMany(events);
-
+  it('saturates repeated tab switches below the TAB_SWITCH cap', async () => {
+    const session = await newSession();
+    await addEvents(session, Array.from({ length: 12 }, () => ({ eventType: 'TAB_SWITCH' })));
     const result = await recalculateSessionRisk(session._id.toString());
-    
-    expect(result.totalRisk).toBe(45);
-    expect(result.breakdown).toHaveLength(1);
-    expect(result.breakdown[0].contributedRisk).toBe(45); // capped at 45
-    expect(result.explanation).toContain('Tab switched');
+    expect(result.totalRisk).toBeGreaterThan(40);
+    expect(result.totalRisk).toBeLessThanOrEqual(45);
+    expect(result.breakdown[0].count).toBe(12);
+    expect(result.explanation).toContain('switched away from the exam 12 times');
   });
 
-  it('should auto-flag session if risk goes above CRITICAL', async () => {
-    const session = await Session.create({
-      examId: new mongoose.Types.ObjectId(),
-      candidateId: new mongoose.Types.ObjectId(),
-      startedAt: new Date(),
-      status: 'active',
-      riskScore: 0,
-      hmacSecret: 'secret'
-    });
-
-    // MULTIPLE_FACES is 50 each, cap 100
-    // 2 MULTIPLE_FACES = 100 risk. CRITICAL is 90.
-    const events = Array.from({ length: 2 }).map(() => ({
-      sessionId: session._id,
-      candidateId: session.candidateId,
-      examId: session.examId,
-      timestamp: Date.now(),
-      eventType: 'MULTIPLE_FACES',
-      metadata: {}
-    }));
-
-    await TelemetryEvent.insertMany(events);
-
+  it('flags the session for review without ending it', async () => {
+    const session = await newSession();
+    await addEvents(session, [
+      { eventType: 'PHONE_DETECTED', metadata: { confidence: 0.8 } },
+      { eventType: 'MULTIPLE_FACES', metadata: { durationMs: 15_000 } },
+    ]);
     const result = await recalculateSessionRisk(session._id.toString());
-    
-    expect(result.totalRisk).toBe(100);
-    expect(result.explanation).toContain('Critical');
+    expect(result.flagged).toBe(true);
+    const updated = await Session.findById(session._id);
+    expect(updated!.isFlagged).toBe(true);
+    expect(updated!.status).toBe('active');
+    expect(updated!.riskScore).toBe(result.totalRisk);
+    expect(updated!.riskLevel).toBe(result.level);
+  });
 
-    // Check if session was updated to 'flagged'
-    const updatedSession = await Session.findById(session._id);
-    expect(updatedSession?.status).toBe('flagged');
+  it('ignores informational events', async () => {
+    const session = await newSession();
+    await addEvents(session, [{ eventType: 'HEARTBEAT' }, { eventType: 'SEB_VERIFIED' }]);
+    const result = await recalculateSessionRisk(session._id.toString());
+    expect(result.totalRisk).toBe(0);
   });
 });
