@@ -408,6 +408,12 @@ export function ExamWorkspace({ examId }: { examId: string }) {
 
           <article className="card" data-testid="proctor-panel">
             <h3>Proctoring</h3>
+            {(proctoring.environment?.lowLight || proctoring.lowLight) && (
+              <div className="badge warning" data-testid="env-check-low-light" style={{ display: 'block', whiteSpace: 'normal', marginBottom: 8, padding: '8px 10px' }}>
+                Environment check: your camera image is too dark for reliable detection. Turn on a light in front of you.
+                While it stays dark, camera evidence for this session is marked as degraded for the reviewer.
+              </div>
+            )}
             <div style={{ marginBottom: 12, borderRadius: 8, overflow: 'hidden', background: '#000', width: '100%', aspectRatio: '4/3', position: 'relative' }}>
               {!proctoring.webcamReady && (
                 <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', padding: 12, textAlign: 'center', fontSize: '0.85rem' }}>

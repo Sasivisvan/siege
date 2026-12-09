@@ -12,6 +12,7 @@
   },
   "include": [
     "client-vision/**/*.ts",
+    "client-signals/**/*.ts",
     "risk-engine/**/*.ts",
     "plagiarism/**/*.ts",
     "tests/**/*.ts"

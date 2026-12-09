@@ -4,7 +4,7 @@
 
 import mongoose, { Schema, Document } from 'mongoose';
 import type { TelemetryEventType } from '../types/index.js';
-import { KNOWN_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
+import { ACCEPTED_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
 
 export interface ITelemetryEventDocument extends Document {
   sessionId: mongoose.Types.ObjectId;
@@ -39,7 +39,7 @@ const telemetryEventSchema = new Schema<ITelemetryEventDocument>(
     },
     eventType: {
       type: String,
-      enum: KNOWN_EVENT_TYPES,
+      enum: ACCEPTED_EVENT_TYPES,
       required: true,
     },
     metadata: {

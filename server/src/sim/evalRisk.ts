@@ -38,6 +38,7 @@ import { HELDOUT_VARIANTS, HELDOUT_SEED, HELDOUT_PER_VARIANT, generateHeldoutSes
 import { FROZEN_MODEL, V1_AUTO_FLAG, changedModelFiles, v1Score } from './frozen.js';
 import { auc, bootstrapAuc, mean, quantile, round, wilson } from './metrics.js';
 import { compareExpected, stringifyCompact } from './drift.js';
+import { replayLegacy } from './behaviour/legacy.js';
 
 const TUNING_SEED = 7;
 const TUNING_PER_PROFILE = 30;
@@ -237,10 +238,14 @@ async function main() {
     const tuningSessions: ScriptedSession[] = [];
     for (const p of profiles) {
       for (let i = 0; i < TUNING_PER_PROFILE; i++) {
-        tuningSessions.push({ group: p, honest: HONEST_PROFILES.includes(p), events: generateSession(p, rng, 0, 45) });
+        // legacy events -> raw behaviour -> client derivation (replay mode, checked to reproduce them)
+        const events = replayLegacy(generateSession(p, rng, 0, 45), 45, `tuning ${p} #${i}`);
+        tuningSessions.push({ group: p, honest: HONEST_PROFILES.includes(p), events });
       }
     }
-    const heldoutSessions: ScriptedSession[] = generateHeldoutSessions(0).map((s) => ({ group: s.variant, honest: s.honest, events: s.events }));
+    const heldoutSessions: ScriptedSession[] = generateHeldoutSessions(0).map((s, i) => ({
+      group: s.variant, honest: s.honest, events: replayLegacy(s.events, s.examMinutes, `heldout ${s.variant} #${i}`),
+    }));
 
     const tuningRun = await runThroughApi(tuningSessions, ctx);
     const heldoutRun = await runThroughApi(heldoutSessions, ctx);

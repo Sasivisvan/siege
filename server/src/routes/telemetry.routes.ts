@@ -15,7 +15,7 @@ import { recalculateSessionRisk } from '../services/riskEngine.js';
 import type { AuthenticatedRequest } from '../types/index.js';
 import { Exam } from '../models/Exam.js';
 import { enforceSeb } from '../services/seb/config.js';
-import { KNOWN_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
+import { ACCEPTED_EVENT_TYPES } from '../../../ai/risk-engine/index.js';
 
 const router = Router();
 
@@ -30,7 +30,7 @@ router.post(
   validate([
     body('sessionId').notEmpty().withMessage('sessionId is required'),
     body('events').isArray({ min: 1, max: 500 }).withMessage('events array (1-500) is required'),
-    body('events.*.eventType').isIn(KNOWN_EVENT_TYPES).withMessage('Unknown eventType'),
+    body('events.*.eventType').isIn(ACCEPTED_EVENT_TYPES).withMessage('Unknown eventType'),
     body('events.*.timestamp').isNumeric().withMessage('Each event must have a timestamp'),
   ]),
   verifyHMAC,

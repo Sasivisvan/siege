@@ -5,14 +5,21 @@
 //
 // Vision (runs locally; no video leaves the browser):
 //   face-api.js SSD MobileNet v1 + 68-point landmarks
-//   -> face count, head pose vs. a per-candidate baseline
+//   -> face count, head pose and its direction (down / up /
+//   side) vs. a per-candidate baseline
 //   COCO-SSD (lite MobileNet v2) -> "cell phone" boxes
+//   Mean frame brightness -> environment check at the start,
+//   LOW_LIGHT episodes, low-light marks on camera evidence
 //   Frames feed a debounced EpisodeTracker (ai/client-vision),
 //   so events are reported once per episode with a duration.
 //
-// Browser/behaviour: tab switches, fullscreen exits,
-// copy/paste/cut, context menu, devtools/print/save shortcuts,
-// window shrinking, extended displays, keystroke rhythm.
+// Browser/behaviour: tab switches (page hidden vs focus-only),
+// fullscreen exits, copy/paste/cut (length, and whether a
+// pasted text was copied inside the exam), context menu,
+// devtools/print/save shortcuts, window shrinking, extended
+// displays, keystroke rhythm. The raw DOM events go through
+// BrowserSignals (ai/client-signals), the same code the
+// session simulator uses.
 //
 // Events are queued, HMAC-signed and flushed every 10 s; the
 // server computes the authoritative risk score.
@@ -24,7 +31,9 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { enqueueTelemetry, flushTelemetry, sendHeartbeat } from '@/lib/telemetry';
 import { useKeystrokeAnalytics } from '@/hooks/useKeystrokeAnalytics';
 import { EpisodeTracker } from '@ai/client-vision/episodes';
-import { estimateHeadPose, HeadPoseBaseline } from '@ai/client-vision/headPose';
+import { estimateHeadPose, HeadPoseBaseline, type HeadDirection } from '@ai/client-vision/headPose';
+import { meanLuma, isLowLight, type EnvironmentCheckResult } from '@ai/client-vision/lighting';
+import { BrowserSignals, type SignalEvent } from '@ai/client-signals/browser';
 import fpPromise from '@fingerprintjs/fingerprintjs';
 
 const TELEMETRY_FLUSH_INTERVAL = 10_000;
@@ -33,6 +42,8 @@ const FRAME_INTERVAL = 1_000; // analyse ~1 frame per second
 const PERF_SAMPLE_INTERVAL = 60_000;
 const CANVAS_W = 320;
 const CANVAS_H = 240;
+const LUMA_W = 32; // brightness is measured on a 32x24 downscaled copy of the frame
+const LUMA_H = 24;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let modelsPromise: Promise<void> | null = null;
@@ -134,6 +145,10 @@ interface ProctoringState {
   headAway: boolean;
   perf: PerfStats | null;
   eventsQueued: number;
+  /** Environment check from the first frames (null until done). */
+  environment: EnvironmentCheckResult | null;
+  /** The current frame is too dark for reliable detection. */
+  lowLight: boolean;
   /** Flush pending episodes + telemetry now (call before submitting). */
   finish: () => Promise<void>;
 }
@@ -168,6 +183,8 @@ export function useProctoring({
   const [headAway, setHeadAway] = useState(false);
   const [perf, setPerf] = useState<PerfStats | null>(null);
   const [eventsQueued, setEventsQueued] = useState(0);
+  const [environment, setEnvironment] = useState<EnvironmentCheckResult | null>(null);
+  const [lowLight, setLowLight] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -177,7 +194,8 @@ export function useProctoring({
   const timingsRef = useRef<FrameTiming[]>([]);
   const questionRef = useRef<number | undefined>(currentQuestion);
   const visitorIdRef = useRef<string | null>(null);
-  const lastFocusLossRef = useRef(0);
+  const signalsRef = useRef(new BrowserSignals({ copyPasteBlocked }));
+  const lumaCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     questionRef.current = currentQuestion;
@@ -201,7 +219,14 @@ export function useProctoring({
     setEventsQueued((n) => n + 1);
   }, []);
 
-  useKeystrokeAnalytics({ enabled, onAnomaly: emit });
+  const emitAll = useCallback((events: SignalEvent[]) => {
+    for (const e of events) {
+      if (e.eventType === 'TAB_SWITCH') setTabSwitchCount((c) => c + 1);
+      emit(e.eventType, e.metadata, e.timestamp);
+    }
+  }, [emit]);
+
+  useKeystrokeAnalytics({ enabled, onAnomaly: emitAll });
 
   // --- Webcam + vision loop ---
   useEffect(() => {
@@ -223,7 +248,7 @@ export function useProctoring({
         }
         streamRef.current = stream;
         stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-          emit('CAMERA_UNAVAILABLE', { reason: 'track_ended' });
+          emitAll(signalsRef.current.cameraUnavailable(Date.now(), 'track_ended'));
           setWebcamReady(false);
         });
         setWebcamReady(true);
@@ -232,7 +257,7 @@ export function useProctoring({
         const message = err instanceof Error ? err.message : String(err);
         setCameraError(message);
         setWebcamReady(false);
-        if (webcamRequired) emit('CAMERA_UNAVAILABLE', { reason: message.slice(0, 120) });
+        if (webcamRequired) emitAll(signalsRef.current.cameraUnavailable(Date.now(), message));
       }
     }
 
@@ -274,6 +299,21 @@ export function useProctoring({
       ctx.restore();
     }
 
+    /** Mean brightness of the frame, on a small downscaled copy. */
+    function frameLuma(video: HTMLVideoElement): number | undefined {
+      try {
+        const c = (lumaCanvasRef.current ??= document.createElement('canvas'));
+        c.width = LUMA_W;
+        c.height = LUMA_H;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return undefined;
+        ctx.drawImage(video, 0, 0, LUMA_W, LUMA_H);
+        return meanLuma(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data);
+      } catch {
+        return undefined;
+      }
+    }
+
     async function tick() {
       if (cancelled) return;
       const video = videoRef.current;
@@ -286,13 +326,17 @@ export function useProctoring({
           if (timingsRef.current.length > 300) timingsRef.current.shift();
 
           let away = false;
+          let direction: HeadDirection | null = null;
           if (faces.length === 1) {
             const pose = estimateHeadPose(faces[0].landmarks.positions);
-            away = pose ? poseRef.current.isAway(pose) : false;
+            if (pose) ({ away, direction } = poseRef.current.classify(pose));
           }
           const phoneScore = phones.reduce((m: number, p: any) => Math.max(m, p.score), 0);
-          const events = trackerRef.current.observe({ t: Date.now(), faces: faces.length, phoneScore, headAway: away });
+          const luma = frameLuma(video);
+          const events = trackerRef.current.observe({ t: Date.now(), faces: faces.length, phoneScore, headAway: away, headDirection: direction, luma });
           for (const e of events) emit(e.eventType, e.metadata, e.timestamp);
+          if (trackerRef.current.environment) setEnvironment(trackerRef.current.environment);
+          setLowLight(isLowLight(luma));
 
           setFacesCount(faces.length);
           setPhonesCount(phones.filter((p: any) => p.score >= 0.5).length);
@@ -324,71 +368,83 @@ export function useProctoring({
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
-  }, [enabled, emit, webcamRequired]);
+  }, [enabled, emit, emitAll, webcamRequired]);
 
   // --- Browser / behavioural signals ---
   useEffect(() => {
     if (!enabled) return;
 
-    // A blur followed by visibilitychange is one switch, not two
-    function focusLost(type: string) {
-      const now = Date.now();
-      if (now - lastFocusLossRef.current < 1500) return;
-      lastFocusLossRef.current = now;
-      setTabSwitchCount((c) => c + 1);
-      emit('TAB_SWITCH', { type });
-    }
-    const onVisibility = () => document.hidden && focusLost('visibility');
-    const onBlur = () => !document.hidden && focusLost('blur');
+    const signals = signalsRef.current;
+    let resolveTimer: ReturnType<typeof setTimeout> | null = null;
+    // A blur waits briefly for visibilitychange(hidden): a page-hidden tab switch
+    // and a focus-only blur (notification, other window) are reported differently.
+    const schedulePoll = () => {
+      if (resolveTimer) clearTimeout(resolveTimer);
+      resolveTimer = setTimeout(() => emitAll(signals.poll(Date.now())), 1100);
+    };
+    const onVisibility = () => {
+      emitAll(signals.visibility(Date.now(), document.hidden));
+      if (document.hidden) schedulePoll();
+    };
+    const onBlur = () => {
+      emitAll(signals.blur(Date.now(), document.hidden));
+      schedulePoll();
+    };
+    const onFocus = () => emitAll(signals.focus(Date.now()));
 
     function onFullscreenChange() {
       const fs = !!document.fullscreenElement;
       setIsFullscreen(fs);
-      if (!fs) emit('FULLSCREEN_EXIT');
+      emitAll(signals.fullscreenChange(Date.now(), fs));
+    }
+
+    /** Text the candidate selected (inputs and textareas keep their own selection). */
+    function selectedText(): string {
+      const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+      if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && typeof el.selectionStart === 'number') {
+        return el.value.slice(el.selectionStart, el.selectionEnd ?? el.selectionStart);
+      }
+      return window.getSelection()?.toString() ?? '';
     }
 
     function onClipboard(e: ClipboardEvent) {
       if (copyPasteBlocked) e.preventDefault();
-      emit('COPY_PASTE', {
-        action: e.type,
-        blocked: copyPasteBlocked,
-        ...(e.type === 'paste' && { textLength: e.clipboardData?.getData('text')?.length ?? 0 }),
-      });
+      const action = e.type as 'copy' | 'cut' | 'paste';
+      const text = action === 'paste' ? e.clipboardData?.getData('text') ?? '' : selectedText();
+      emitAll(signals.clipboard(Date.now(), action, text));
     }
 
     function onContextMenu(e: MouseEvent) {
       e.preventDefault();
-      emit('CONTEXT_MENU');
+      emitAll(signals.contextMenu(Date.now()));
     }
 
     function onKeyDown(e: KeyboardEvent) {
-      const mod = e.ctrlKey || e.metaKey;
-      const k = e.key.toLowerCase();
-      const devtools = e.key === 'F12' || (mod && e.shiftKey && ['i', 'j', 'c'].includes(k)) || (e.metaKey && e.altKey && ['i', 'j', 'c'].includes(k));
-      const other = mod && ['u', 'p', 's'].includes(k);
-      if (devtools || other) {
+      const events = signals.keyDown(Date.now(), e);
+      if (events.length) {
         e.preventDefault();
-        emit('SHORTCUT_BLOCKED', { key: `${mod ? 'mod+' : ''}${e.shiftKey ? 'shift+' : ''}${e.key}` });
+        emitAll(events);
       }
     }
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let shrunk = false;
     function onResize() {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        const small = window.innerWidth < window.screen.availWidth * 0.75 || window.innerHeight < window.screen.availHeight * 0.6;
-        if (small && !shrunk) emit('WINDOW_RESIZE', { width: window.innerWidth, height: window.innerHeight });
-        shrunk = small;
+        emitAll(signals.windowSettled(Date.now(), {
+          innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+          availWidth: window.screen.availWidth, availHeight: window.screen.availHeight,
+        }));
       }, 800);
     }
 
     // Window Management API: true when a second display is attached
-    if ((window.screen as any).isExtended === true) emit('MULTI_SCREEN');
+    emitAll(signals.displayCheck(Date.now(), (window.screen as any).isExtended === true));
 
     setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('copy', onClipboard);
     document.addEventListener('cut', onClipboard);
@@ -400,6 +456,7 @@ export function useProctoring({
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('copy', onClipboard);
       document.removeEventListener('cut', onClipboard);
@@ -408,8 +465,9 @@ export function useProctoring({
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
       if (resizeTimer) clearTimeout(resizeTimer);
+      if (resolveTimer) clearTimeout(resolveTimer);
     };
-  }, [enabled, emit, copyPasteBlocked]);
+  }, [enabled, emitAll, copyPasteBlocked]);
 
   const flush = useCallback(async () => {
     if (!sessionId || !hmacSecret) return;
@@ -442,14 +500,15 @@ export function useProctoring({
 
   // Expose live stats for the benchmark / e2e harness
   useEffect(() => {
-    (window as any).__siegeProctoring = { perf, facesCount, phonesCount, headAway, webcamReady, modelsReady };
-  }, [perf, facesCount, phonesCount, headAway, webcamReady, modelsReady]);
+    (window as any).__siegeProctoring = { perf, facesCount, phonesCount, headAway, webcamReady, modelsReady, environment, lowLight };
+  }, [perf, facesCount, phonesCount, headAway, webcamReady, modelsReady, environment, lowLight]);
 
   const finish = useCallback(async () => {
     for (const e of trackerRef.current.flush(Date.now())) emit(e.eventType, e.metadata, e.timestamp);
+    emitAll(signalsRef.current.flush(Date.now()));
     if (timingsRef.current.length) emit('PERF_SAMPLE', summariseTimings(timingsRef.current) as unknown as Record<string, unknown>);
     await flush().catch(() => undefined);
-  }, [emit, flush]);
+  }, [emit, emitAll, flush]);
 
   return {
     webcamReady,
@@ -467,6 +526,8 @@ export function useProctoring({
     headAway,
     perf,
     eventsQueued,
+    environment,
+    lowLight,
     finish,
   };
 }

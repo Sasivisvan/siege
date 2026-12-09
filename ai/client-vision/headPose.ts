@@ -67,9 +67,25 @@ export function estimateHeadPose(landmarks: Point[]): HeadPose | null {
   };
 }
 
+/** Coarse direction of a head turn relative to the candidate's own baseline. */
+export type HeadDirection = 'down' | 'up' | 'side';
+
+export interface PoseClassification {
+  away: boolean;
+  /** Set when `away`: the dominant axis of the deviation, normalised by its threshold. */
+  direction: HeadDirection | null;
+}
+
 /**
  * Tracks a per-candidate neutral pose (median of the first `calibrationFrames`
- * frontal-ish frames) and reports whether the head is turned away from it.
+ * frontal-ish frames) and reports whether the head is turned away from it,
+ * and in which direction.
+ *
+ * Direction: pitch (nose tip below the eye line, relative to face height)
+ * grows when the head tilts down and shrinks when it tilts up; yaw is a
+ * sideways turn. The axis with the larger deviation, measured in units of its
+ * own threshold, decides. This is a landmark-geometry proxy, not gaze
+ * tracking: eye-only glances do not move the head and are not seen.
  */
 export class HeadPoseBaseline {
   private yaws: number[] = [];
@@ -88,6 +104,11 @@ export class HeadPoseBaseline {
 
   /** Returns true when the pose deviates from the baseline beyond the thresholds. */
   isAway(pose: HeadPose): boolean {
+    return this.classify(pose).away;
+  }
+
+  /** Away or not, and the direction of the turn. */
+  classify(pose: HeadPose): PoseClassification {
     if (!this.baseline) {
       // only calibrate on roughly frontal frames
       if (Math.abs(pose.yaw) < 0.25) {
@@ -98,11 +119,14 @@ export class HeadPoseBaseline {
         const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
         this.baseline = { yaw: med(this.yaws), pitch: med(this.pitches) };
       }
-      return Math.abs(pose.yaw) > this.yawThreshold + 0.1; // conservative until calibrated
+      const away = Math.abs(pose.yaw) > this.yawThreshold + 0.1; // conservative until calibrated
+      return { away, direction: away ? 'side' : null };
     }
-    return (
-      Math.abs(pose.yaw - this.baseline.yaw) > this.yawThreshold ||
-      Math.abs(pose.pitch - this.baseline.pitch) > this.pitchThreshold
-    );
+    const dy = pose.yaw - this.baseline.yaw;
+    const dp = pose.pitch - this.baseline.pitch;
+    const away = Math.abs(dy) > this.yawThreshold || Math.abs(dp) > this.pitchThreshold;
+    if (!away) return { away, direction: null };
+    const pitchDominant = Math.abs(dp) / this.pitchThreshold >= Math.abs(dy) / this.yawThreshold;
+    return { away, direction: pitchDominant ? (dp > 0 ? 'down' : 'up') : 'side' };
   }
 }

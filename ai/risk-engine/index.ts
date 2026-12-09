@@ -15,3 +15,5 @@ export {
   KNOWN_EVENT_TYPES,
 } from './weights';
 export type { RiskSignal, RiskWeight, EvidenceKind } from './weights';
+
+export { ACCEPTED_EVENT_TYPES, CLIENT_INFO_EVENTS } from './events';
