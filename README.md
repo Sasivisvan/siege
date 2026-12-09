@@ -85,7 +85,8 @@ npm run dev                         # API + app with watch mode; uses server/.en
 SERVER_PORT=41000 CLIENT_PORT=41001 npm run demo   # custom ports
 npm test                            # ai (vitest) + server (jest, supertest, in-memory MongoDB)
 npm run typecheck                   # server, client, ai
-npm run eval:risk                   # risk score on 270 scripted sessions -> docs/results/risk_eval.md
+npm run eval:risk                   # risk score, tuning (270) + held-out (450) scripted sessions, drift check
+npm run eval:risk:update            # rewrite docs/results/expected/ after a deliberate change (review the diff)
 npm run test:e2e                    # Playwright: build, start demo, candidate + reviewer flow with a fake webcam
 npm run bench:vision                # Playwright: per-frame detector latency -> docs/results/vision_bench.json
 ```
@@ -98,17 +99,26 @@ Testing with a real Safe Exam Browser is a manual step; see [docs/safe-exam-brow
 
 All numbers below come from runs in this repository; how each was produced is stated next to it.
 
-**Risk score on scripted sessions** (`npm run eval:risk`, seed 7): 270 sessions from 9 behaviour profiles (3 honest, 6 cheating), each sent through the real API (start exam, HMAC-signed telemetry batches, reviewer risk endpoint). Full table: [docs/results/risk_eval.md](docs/results/risk_eval.md).
+**Risk score on scripted sessions** (`npm run eval:risk`, which runs both sets below through the real API, start exam, HMAC-signed telemetry batches, reviewer risk endpoint, and fails if any number differs from [docs/results/expected/risk_eval_expected.json](docs/results/expected/risk_eval_expected.json)). All sessions are hand-written behaviour scripts with random variation, not real candidates.
 
-| | Honest scripts (90) | Suspicious scripts (180) |
-|---|---|---|
-| Flagged for review (score >= 40) | 3 (3.3%) | 180 (100%) |
-| Flagged at score >= 60 | 1 | 63 |
-| Mean score | 6.9 / 20.3 / 23.5 by profile | 52.0 to 71.3 by profile |
+| Result | v2 (current scorer) | v1 (hackathon weights, same events) | How measured |
+|---|---|---|---|
+| ROC AUC, **held-out set** | **0.563** [95% CI 0.512 to 0.616] | 0.495 [0.441 to 0.551] | 450 sessions (180 honest, 270 cheating) from 15 behaviour variants written after the model was frozen; stratified bootstrap, 2000 resamples. [Full table](docs/results/heldout_eval.md) |
+| Flagged at score >= 40, **held-out set** | honest 59/180 (32.8%), cheating 131/270 (48.5%) | honest 161/180, cheating 258/270 | Frozen threshold 40, never adjusted on this set. Wilson 95% CIs in the full table. |
+| ROC AUC, tuning set | 0.981 [0.955 to 1] | 0.877 [0.827 to 0.92] | 270 sessions (90 honest, 180 cheating) from 9 profiles, seed 7. The v2 weights and the threshold were chosen on these sessions, so this is optimistic. [Full table](docs/results/risk_eval.md) |
+| Flagged at score >= 40, tuning set | honest 3/90, cheating 180/180 | honest 72/90, cheating 180/180 | Same sessions the threshold was chosen on. |
 
-- ROC AUC 0.981. The hackathon version's additive weights, applied to the same events, give AUC 0.877, and put 72 of the 90 honest sessions at 60 or above (11 at 100), because repeated low-grade noise (a few glances away) added up without limit.
-- The 3 honest sessions above 40 are all from the "bad lighting" profile, where a dim room drops the face and occasionally produces a low-confidence phone detection.
-- These are hand-written behaviour scripts with random variation, not recordings of real candidates. They show how the scoring behaves on the patterns they encode, not real-world accuracy, and the review threshold (40) was chosen on them.
+How the held-out set was made: the scorer and weights (`ai/risk-engine/scorer.ts`, `weights.ts`) and the threshold were frozen in commit `e3ab800`, which records their SHA-256 in [server/src/sim/frozen.ts](server/src/sim/frozen.ts); a test and the eval script both fail if either file changes. After that, Claude (an AI coding agent, working at Sasi's request on 2026-12-10) wrote the held-out scripts in [server/src/sim/heldout.ts](server/src/sim/heldout.ts): new seeds, a different noise baseline, 30-90 minute exams, and behaviours the tuning set never had. They were committed (`dcce445`) before any of them was scored, and the model has not been changed since. The author had read the weights and the tuning results first, so the set is held out from tuning but not blind to the model.
+
+What the held-out set shows (per-behaviour table in [docs/results/heldout_eval.md](docs/results/heldout_eval.md)):
+
+- The tuning-set AUC of 0.981 does not carry over. On behaviours it was not tuned on, v2 separates honest from cheating sessions only slightly better than chance (0.563). v2 is still better than v1 (paired bootstrap difference 0.069, 95% CI 0.026 to 0.111), and v1 is at chance (0.495).
+- Cheating that slips under 40 most often: reading notes below the camera (28/30 missed), a single tab switch to look something up (27/30), a helper off camera (27/30), two look-ups over the exam (20/30), one phone glance (15/30: missed exactly when the scripted phone detector did not fire, since a detected phone alone crosses 40), and spreading low amounts over many signals (12/30). Cheating that is caught: impersonator swap (29/30), second-monitor reader (26/30), split-screen assistant (25/30).
+- Honest behaviour that gets flagged: a dim room for the whole exam (29/30), editing one's own code with copy and paste (12/30), focus-stealing notifications (7/30), someone walking past (6/30), long thinking glances (5/30). A second monitor attached but switched off was never flagged (0/30).
+- No threshold fixes this: at 30, 132/180 honest and 192/270 cheating sessions are flagged; at 50, 24/180 and 58/270.
+- Why: v2 scores counts and total seconds per event type, and in these scripts many cheating patterns produce the same evidence as honest noise. Looking away gives the notes-reader 25.2 points on average and the honest long-glance thinker 31.2; one look-up is one tab switch, like a notification (tab switches give 14.0 points for the single look-up and 23.7 for the notification profile). Mean points per signal for every behaviour are in the full table.
+
+Proposed change (not made, so these results stay valid for the frozen model): use the metadata the client already sends (`TAB_SWITCH` type `blur` vs `visibility`, `COPY_PASTE` action and paste length) and have the client report head-pose direction and frame brightness, so that repeated downward glances, page-hidden switches and long pastes weigh more than long upward glances, focus-only blurs, copies and low-light face loss. Any such change needs a new freeze and a new held-out set written after it; this held-out set has now been seen and cannot measure it.
 
 **In-browser detection latency**, end-to-end test (`npm run test:e2e`, headless Chrome 158, WebGL backend, Apple M1 with 8 GB, fake 320x240 webcam): 144.6 ms per analysed frame at the median (face + landmarks 102.2 ms, phone 41.4 ms), 239.8 ms at p95, over 20 frames after 3 warm-up frames. The fake clip (one face, then four, then none) produced face counts 0, 1 and 4, and the reviewer page showed two "multiple faces" episodes (6 s in total).
 
@@ -123,9 +133,9 @@ All numbers below come from runs in this repository; how each was produced is st
 
 Over all 120 timed frames: 102.3 ms p50, 135.6 ms p95, so at one analysed frame per second the detectors are busy for about 10% of each second on this machine. Face counts were correct in all 6 cases and all 120 runs. Cold model loading took 34.9 s in this run (models served by the local Next server while other jobs were using the machine); it happens once per page load. Raw output: [docs/results/vision_bench.json](docs/results/vision_bench.json). Six frames is a smoke test of the pipeline, not an accuracy study.
 
-**Server**: telemetry batch round trip (HMAC verification, insert, full risk recompute from all events) 7.3 ms median, 77.9 ms p95 over 503 batches, in-process with an in-memory MongoDB, from `npm run eval:risk` (an earlier run on a less busy machine gave 4.9 ms and 20.6 ms).
+**Server**: telemetry batch round trip (HMAC verification, insert, full risk recompute from all events) 3.8 ms median, 5.1 ms p95 over 1285 batches, in-process with an in-memory MongoDB, from `npm run eval:risk` on 2026-12-10 (machine-dependent, so not part of the drift check; earlier runs on a busier machine gave 4.9 to 7.3 ms median and up to 77.9 ms p95).
 
-**Tests**: 29 ai unit tests (vitest), 44 server tests (jest: SEB hashing, sandbox escapes, risk engine, full API flow incl. SEB gate), 1 Playwright end-to-end flow. All pass locally; CI runs the same commands.
+**Tests**: 29 ai unit tests (vitest), 61 server tests (jest: SEB hashing, sandbox escapes, risk engine, full API flow incl. SEB gate, frozen-model hash, held-out generator, AUC / bootstrap / drift-check helpers), 1 Playwright end-to-end flow. All pass locally; CI runs the same commands.
 
 ## Tech stack
 
@@ -138,7 +148,7 @@ Over all 120 timed frames: 102.3 ms p50, 135.6 ms p95, so at one analysed frame 
 | Database | MongoDB (Mongoose), mongodb-memory-server for demo and tests | Event-shaped data; in-memory server gives a zero-setup demo and hermetic tests. |
 | Sandbox | Node `--permission`, Python audit hooks + rlimits | No container runtime needed for the demo; a container backend can replace `runCode` for production. |
 | Tests | vitest, jest + ts-jest + supertest, Playwright (fake media stream) | Unit, API and real-browser coverage. |
-| CI | GitHub Actions | Typecheck, unit + API tests, risk eval smoke run, build, Playwright e2e. |
+| CI | GitHub Actions | Typecheck, unit + API tests, full risk eval with drift check, build, Playwright e2e. |
 
 ## Project structure
 
@@ -153,7 +163,7 @@ siege/
 │   ├── src/routes/           auth, exams, submissions (+ /run), telemetry, sessions (review), seb, ...
 │   ├── src/services/seb/     Config Key, request hashes, .seb generation, guard
 │   ├── src/services/sandbox/ process sandbox + grader
-│   ├── src/sim/              scripted behaviour profiles + risk evaluation
+│   ├── src/sim/              tuning + held-out scripted sessions, frozen model, risk evaluation
 │   ├── src/scripts/seed.ts   demo data
 │   └── tests/                jest + supertest
 ├── client/                   Next.js app
@@ -171,7 +181,10 @@ siege/
 - Head pose is a landmark-geometry proxy, not gaze tracking.
 - The sandbox is process-level. Run it in containers or microVMs for open, high-stakes use (see [docs/sandbox.md](docs/sandbox.md)).
 - The SEB integration follows the published spec and is covered by tests, but has not yet been tried with a real SEB installation.
-- The risk evaluation uses scripted sessions; it needs real, consented exam data before the threshold can be trusted.
+- The risk evaluation uses only scripted sessions, written by the project (tuning set) and by an AI agent (held-out set), not real candidates. Neither set says how the score behaves on real exams; the held-out set shows that the tuning-set numbers were far too optimistic even on scripts.
+- On the held-out scripts the current score is a weak signal (AUC 0.563): it misses most low-volume cheating and flags about a third of honest sessions at 40. Treat it as a way to order the review queue and point a reviewer at evidence, not as a verdict.
+- The bootstrap CIs cover resampling of the scripted sessions only, not the choice of which behaviours were scripted.
+- It needs real, consented exam data (with ground truth) before any threshold can be trusted.
 
 ## Team
 
@@ -183,7 +196,8 @@ Built by a team of three for PS-003. Git history: Sasi Visvan wrote the AI modul
 |---|---|
 | [Safe Exam Browser](docs/safe-exam-browser.md) | Policy modes, key verification, manual test steps |
 | [Code sandbox](docs/sandbox.md) | Isolation controls and limits |
-| [Risk evaluation](docs/results/risk_eval.md) | Scripted-session results |
+| [Risk evaluation, held-out](docs/results/heldout_eval.md) | Held-out scripted sessions, frozen model |
+| [Risk evaluation, tuning](docs/results/risk_eval.md) | Tuning-set results (optimistic) |
 | [Features research](docs/research/features.md) | Competitor analysis and feature inventory |
 | [Architecture plan](docs/architecture/plan.md) | Original design per developer |
 | [System design](docs/architecture/system-design.md) | Original end-to-end design |

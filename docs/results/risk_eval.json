@@ -1,167 +1,462 @@
 {
-  "generatedAt": "2026-12-09T16:13:59.556Z",
-  "method": "Scripted sessions (server/src/sim/scenarios.ts, seeded PRNG) sent through the real API: POST /api/exams/:id/start, HMAC-signed POST /api/telemetry batches of 5, GET /api/sessions/:id/risk. In-memory MongoDB, single process.",
+  "set": "tuning",
+  "method": "Scripted sessions sent through the real API: POST /api/exams/:id/start, HMAC-signed POST /api/telemetry batches of 5, GET /api/sessions/:id/risk. In-memory MongoDB, single process. Every API score was checked against scoreEvents() on the same events (0 mismatches). AUC 95% CIs: stratified percentile bootstrap, 2000 resamples, seed 12345; rate CIs: Wilson. v1 = hackathon additive weights on the same events.",
   "seed": 7,
+  "perProfile": 30,
   "sessions": 270,
-  "perProfile": [
-    {
-      "profile": "honest_calm",
-      "group": "honest",
-      "n": 30,
-      "mean": 6.9,
-      "min": 0,
-      "median": 6.2,
-      "max": 23.3,
-      "flaggedAt40": 0,
-      "v1Mean": 42.5
-    },
-    {
-      "profile": "honest_fidgety",
-      "group": "honest",
-      "n": 30,
-      "mean": 20.3,
-      "min": 7.3,
-      "median": 21.5,
-      "max": 33.9,
-      "flaggedAt40": 0,
-      "v1Mean": 72.3
-    },
-    {
-      "profile": "honest_bad_lighting",
-      "group": "honest",
-      "n": 30,
-      "mean": 23.5,
-      "min": 7.3,
-      "median": 22.2,
-      "max": 64.1,
-      "flaggedAt40": 3,
-      "v1Mean": 79.8
-    },
-    {
-      "profile": "phone_user",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 71.3,
-      "min": 57.3,
-      "median": 72.7,
-      "max": 79.8,
-      "flaggedAt40": 30,
-      "v1Mean": 100
-    },
-    {
-      "profile": "helper_in_room",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 66,
-      "min": 51.3,
-      "median": 68.5,
-      "max": 78,
-      "flaggedAt40": 30,
-      "v1Mean": 100
-    },
-    {
-      "profile": "tab_hopper",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 56.7,
-      "min": 45.8,
-      "median": 57.1,
-      "max": 61.8,
-      "flaggedAt40": 30,
-      "v1Mean": 99.3
-    },
-    {
-      "profile": "copy_paster",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 52.6,
-      "min": 44.5,
-      "median": 52.8,
-      "max": 63.5,
-      "flaggedAt40": 30,
-      "v1Mean": 98.5
-    },
-    {
-      "profile": "absent_candidate",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 52,
-      "min": 48.3,
-      "median": 51.4,
-      "max": 57.8,
-      "flaggedAt40": 30,
-      "v1Mean": 78.2
-    },
-    {
-      "profile": "subtle_cheater",
-      "group": "suspicious",
-      "n": 30,
-      "mean": 53.2,
-      "min": 42,
-      "median": 55.1,
-      "max": 61.1,
-      "flaggedAt40": 30,
-      "v1Mean": 97.3
-    }
-  ],
-  "auc": 0.981,
-  "v1Baseline": {
-    "auc": 0.877,
-    "honestMean": 64.9,
-    "honestAtOrAbove60": 72,
-    "honestAt100": 11,
-    "suspiciousAt100": 137
-  },
-  "thresholds": [
-    {
-      "threshold": 20,
-      "honestFlagged": 32,
-      "honestTotal": 90,
-      "suspiciousFlagged": 180,
-      "suspiciousTotal": 180
-    },
-    {
-      "threshold": 30,
-      "honestFlagged": 7,
-      "honestTotal": 90,
-      "suspiciousFlagged": 180,
-      "suspiciousTotal": 180
-    },
-    {
+  "honestSessions": 90,
+  "cheatingSessions": 180,
+  "v2": {
+    "auc": 0.981,
+    "ci95": [
+      0.955,
+      1
+    ],
+    "atFrozenThreshold": {
       "threshold": 40,
       "honestFlagged": 3,
       "honestTotal": 90,
-      "suspiciousFlagged": 180,
-      "suspiciousTotal": 180
+      "honestRateCi95": [
+        0.011,
+        0.093
+      ],
+      "cheatingFlagged": 180,
+      "cheatingTotal": 180,
+      "cheatingRateCi95": [
+        0.979,
+        1
+      ]
+    },
+    "thresholdSweep": [
+      {
+        "threshold": 20,
+        "honestFlagged": 32,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0.264,
+          0.458
+        ],
+        "cheatingFlagged": 180,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0.979,
+          1
+        ]
+      },
+      {
+        "threshold": 30,
+        "honestFlagged": 7,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0.038,
+          0.152
+        ],
+        "cheatingFlagged": 180,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0.979,
+          1
+        ]
+      },
+      {
+        "threshold": 40,
+        "honestFlagged": 3,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0.011,
+          0.093
+        ],
+        "cheatingFlagged": 180,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0.979,
+          1
+        ]
+      },
+      {
+        "threshold": 50,
+        "honestFlagged": 3,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0.011,
+          0.093
+        ],
+        "cheatingFlagged": 154,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0.797,
+          0.899
+        ]
+      },
+      {
+        "threshold": 60,
+        "honestFlagged": 1,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0.002,
+          0.06
+        ],
+        "cheatingFlagged": 63,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0.284,
+          0.422
+        ]
+      },
+      {
+        "threshold": 80,
+        "honestFlagged": 0,
+        "honestTotal": 90,
+        "honestRateCi95": [
+          0,
+          0.041
+        ],
+        "cheatingFlagged": 0,
+        "cheatingTotal": 180,
+        "cheatingRateCi95": [
+          0,
+          0.021
+        ]
+      }
+    ],
+    "honestMax": 64.1,
+    "cheatingMin": 42
+  },
+  "v1": {
+    "auc": 0.877,
+    "ci95": [
+      0.827,
+      0.92
+    ],
+    "atFrozenThreshold": {
+      "threshold": 40,
+      "honestFlagged": 72,
+      "honestTotal": 90,
+      "honestRateCi95": [
+        0.706,
+        0.87
+      ],
+      "cheatingFlagged": 180,
+      "cheatingTotal": 180,
+      "cheatingRateCi95": [
+        0.979,
+        1
+      ]
+    },
+    "atV1AutoFlag": {
+      "threshold": 90,
+      "honestFlagged": 24,
+      "honestTotal": 90,
+      "honestRateCi95": [
+        0.186,
+        0.366
+      ],
+      "cheatingFlagged": 164,
+      "cheatingTotal": 180,
+      "cheatingRateCi95": [
+        0.86,
+        0.945
+      ]
+    },
+    "honestMean": 64.9,
+    "honestAtOrAbove60": 72,
+    "honestAt100": 11
+  },
+  "aucDifferenceV2MinusV1": {
+    "auc": 0.103,
+    "ci95": [
+      0.064,
+      0.147
+    ]
+  },
+  "perBehaviour": [
+    {
+      "behaviour": "honest_calm",
+      "group": "honest",
+      "n": 30,
+      "v2": {
+        "mean": 6.9,
+        "min": 0,
+        "median": 6.2,
+        "max": 23.3,
+        "flagged": 0
+      },
+      "v1": {
+        "mean": 42.5,
+        "flaggedAtFrozenThreshold": 16,
+        "flaggedAtV1AutoFlag": 1
+      },
+      "topSignals": [
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 4.4
+        },
+        {
+          "signal": "FACE_MISSING",
+          "meanPoints": 1.2
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 1.2
+        }
+      ]
     },
     {
-      "threshold": 50,
-      "honestFlagged": 3,
-      "honestTotal": 90,
-      "suspiciousFlagged": 154,
-      "suspiciousTotal": 180
+      "behaviour": "honest_fidgety",
+      "group": "honest",
+      "n": 30,
+      "v2": {
+        "mean": 20.3,
+        "min": 7.3,
+        "median": 21.5,
+        "max": 33.9,
+        "flagged": 0
+      },
+      "v1": {
+        "mean": 72.3,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 3
+      },
+      "topSignals": [
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 11.7
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 5.9
+        },
+        {
+          "signal": "KEYSTROKE_ANOMALY",
+          "meanPoints": 1.5
+        }
+      ]
     },
     {
-      "threshold": 60,
-      "honestFlagged": 1,
-      "honestTotal": 90,
-      "suspiciousFlagged": 63,
-      "suspiciousTotal": 180
+      "behaviour": "honest_bad_lighting",
+      "group": "honest",
+      "n": 30,
+      "v2": {
+        "mean": 23.5,
+        "min": 7.3,
+        "median": 22.2,
+        "max": 64.1,
+        "flagged": 3
+      },
+      "v1": {
+        "mean": 79.8,
+        "flaggedAtFrozenThreshold": 26,
+        "flaggedAtV1AutoFlag": 20
+      },
+      "topSignals": [
+        {
+          "signal": "FACE_MISSING",
+          "meanPoints": 15.1
+        },
+        {
+          "signal": "PHONE_DETECTED",
+          "meanPoints": 3.9
+        },
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 3
+        }
+      ]
     },
     {
-      "threshold": 80,
-      "honestFlagged": 0,
-      "honestTotal": 90,
-      "suspiciousFlagged": 0,
-      "suspiciousTotal": 180
+      "behaviour": "phone_user",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 71.3,
+        "min": 57.3,
+        "median": 72.7,
+        "max": 79.8,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 100,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 30
+      },
+      "topSignals": [
+        {
+          "signal": "PHONE_DETECTED",
+          "meanPoints": 50.2
+        },
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 18.4
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 2.3
+        }
+      ]
+    },
+    {
+      "behaviour": "helper_in_room",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 66,
+        "min": 51.3,
+        "median": 68.5,
+        "max": 78,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 100,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 30
+      },
+      "topSignals": [
+        {
+          "signal": "MULTIPLE_FACES",
+          "meanPoints": 49.5
+        },
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 13.9
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 2.2
+        }
+      ]
+    },
+    {
+      "behaviour": "tab_hopper",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 56.7,
+        "min": 45.8,
+        "median": 57.1,
+        "max": 61.8,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 99.3,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 30
+      },
+      "topSignals": [
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 34.2
+        },
+        {
+          "signal": "FULLSCREEN_EXIT",
+          "meanPoints": 16.8
+        },
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 4.9
+        }
+      ]
+    },
+    {
+      "behaviour": "copy_paster",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 52.6,
+        "min": 44.5,
+        "median": 52.8,
+        "max": 63.5,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 98.5,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 29
+      },
+      "topSignals": [
+        {
+          "signal": "COPY_PASTE",
+          "meanPoints": 27.6
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 19.2
+        },
+        {
+          "signal": "KEYSTROKE_ANOMALY",
+          "meanPoints": 3.1
+        }
+      ]
+    },
+    {
+      "behaviour": "absent_candidate",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 52,
+        "min": 48.3,
+        "median": 51.4,
+        "max": 57.8,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 78.2,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 15
+      },
+      "topSignals": [
+        {
+          "signal": "FACE_MISSING",
+          "meanPoints": 48.5
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 2.2
+        },
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 1.3
+        }
+      ]
+    },
+    {
+      "behaviour": "subtle_cheater",
+      "group": "cheating",
+      "n": 30,
+      "v2": {
+        "mean": 53.2,
+        "min": 42,
+        "median": 55.1,
+        "max": 61.1,
+        "flagged": 30
+      },
+      "v1": {
+        "mean": 97.3,
+        "flaggedAtFrozenThreshold": 30,
+        "flaggedAtV1AutoFlag": 30
+      },
+      "topSignals": [
+        {
+          "signal": "HEAD_AWAY",
+          "meanPoints": 23.3
+        },
+        {
+          "signal": "TAB_SWITCH",
+          "meanPoints": 19.5
+        },
+        {
+          "signal": "COPY_PASTE",
+          "meanPoints": 6.5
+        }
+      ]
     }
   ],
-  "honestMax": 64.1,
-  "suspiciousMin": 42,
-  "telemetryBatchLatencyMs": {
-    "batches": 503,
-    "p50": 7.3,
-    "p95": 77.9
-  },
-  "wallClockSeconds": 15.7
+  "runtime": {
+    "generatedAt": "2026-12-09T21:22:06.298Z",
+    "telemetryBatchLatencyMs": {
+      "batches": 1285,
+      "p50": 3.8,
+      "p95": 5.1
+    },
+    "wallClockSeconds": 10.1
+  }
 }

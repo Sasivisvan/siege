@@ -19,6 +19,7 @@
     "lint": "npm run typecheck",
     "test": "npm test -w ai && npm test -w server",
     "eval:risk": "npm run eval:risk -w server",
+    "eval:risk:update": "npm run eval:risk:update -w server",
     "test:e2e": "node scripts/prepare-assets.mjs && npm run build && playwright test -c e2e/playwright.config.ts exam-flow",
     "bench:vision": "node scripts/prepare-assets.mjs && npm run build && SIEGE_BENCH=1 playwright test -c e2e/playwright.config.ts bench"
   },

@@ -34,8 +34,8 @@ jobs:
       - run: npm run typecheck
       - name: 'Unit + API tests (ai vitest; server jest + supertest + in-memory MongoDB)'
         run: npm test
-      - name: Risk evaluation smoke run (scripted sessions through the API)
-        run: EVAL_PER_PROFILE=5 npm run eval:risk
+      - name: Risk evaluation, tuning + held-out sets, drift check against expected results
+        run: npm run eval:risk
       - run: npm run build
 
   e2e:
