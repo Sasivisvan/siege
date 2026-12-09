@@ -13,5 +13,6 @@
 import type { ScenarioSet } from '../behaviour/sets.js';
 import { tuningSet } from './tuning.js';
 import { heldoutV1Set } from './heldout_v1.js';
+import heldoutBlindSet from './heldout_blind.js';
 
-export const SETS: ScenarioSet[] = [tuningSet, heldoutV1Set];
+export const SETS: ScenarioSet[] = [tuningSet, heldoutV1Set, heldoutBlindSet];
