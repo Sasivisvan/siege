@@ -76,7 +76,8 @@ export async function gradeCode(opts: {
   redactHidden?: boolean;
 }): Promise<GradeResult> {
   const cases = opts.testCases
-    .map((tc, index) => ({ ...tc, index }))
+    // explicit copy: spreading a Mongoose subdocument loses its fields
+    .map((tc, index) => ({ input: tc.input, expectedOutput: tc.expectedOutput, isHidden: !!tc.isHidden, index }))
     .filter((tc) => opts.includeHidden || !tc.isHidden);
 
   const results: TestResult[] = [];
