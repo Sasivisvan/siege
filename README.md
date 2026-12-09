@@ -103,18 +103,28 @@ All numbers below come from runs in this repository; how each was produced is st
 
 **Risk score on scripted sessions** (`npm run eval:risk`). Every registered set of scripted sessions is rendered by the raw-behaviour simulator through the client's own derivation code, then sent through the real API (start exam, HMAC-signed telemetry batches, reviewer risk endpoint; the server scores with v3). The frozen v2 scorer and the hackathon v1 weights score the same stored events. The command fails if any number differs from `docs/results/expected/<set>.json`, or if any value in the v2-era record [risk_eval_expected.json](docs/results/expected/risk_eval_expected.json) (commit `9617f1f`) no longer reproduces. All sessions are hand-written behaviour scripts with random variation, not real candidates.
 
-> **Blind results for v3 are pending.** v3 was tuned on both sets below, so every v3 number here is measured on seen data and is optimistic. A separate agent will write a blind held-out set from [docs/HELDOUT_SPEC.md](docs/HELDOUT_SPEC.md) after the v3 freeze (commit `717f89a`), without access to the model or to these results.
+> **Blind result: v3 scores ROC AUC 0.552 [0.502 to 0.595] on a set it never saw.** The blind held-out set was written by an AI agent (Claude) that had not seen the model, the earlier sets or their results, following [docs/HELDOUT_SPEC.md](docs/HELDOUT_SPEC.md) after the v3 freeze (commit `717f89a`). The set was committed and pushed before it was scored (commit `ba674d3`) and scored once; nothing was changed afterwards. All its sessions are scripted, not real candidates. The 0.918 on held-out v1 below is seen data for v3 and did not carry over.
 
-| Set | Scorer | ROC AUC [95% CI] | Honest flagged at 40 | Cheating flagged at 40 |
-|---|---|---|---|---|
-| Held-out v1, 450 sessions (held out for v2, **seen** for v3) | **v3** | **0.918** [0.893 to 0.941] | 4/180 (2.2%) [0.9-5.6%] | 195/270 (72.2%) [66.6-77.2%] |
-| | v2 (frozen) | 0.563 [0.512 to 0.616] | 59/180 (32.8%) | 131/270 (48.5%) |
-| | v1 | 0.495 [0.441 to 0.551] | 161/180 (89.4%) | 258/270 (95.6%) |
-| Tuning, 270 sessions (**seen** for v2 and v3) | **v3** | **1** [1 to 1] | 0/90 (0%) [0-4.1%] | 171/180 (95%) [90.8-97.3%] |
-| | v2 (frozen) | 0.981 [0.955 to 1] | 3/90 (3.3%) | 180/180 (100%) |
-| | v1 | 0.877 [0.827 to 0.92] | 72/90 (80%) | 180/180 (100%) |
+| Set | How measured | Scorer | ROC AUC [95% CI] | Honest flagged at 40 | Cheating flagged at 40 |
+|---|---|---|---|---|---|
+| **Blind held-out**, 600 sessions, 20 behaviours (**never seen** by any model) | Written by Claude (AI agent) blind to the model and earlier sets; committed before scoring in `ba674d3`; scored once with `npm run eval:set -- heldout_blind` | **v3** | **0.552** [0.502 to 0.595] | 169/270 (62.6%) [56.7-68.1%] | 227/330 (68.8%) [63.6-73.5%] |
+| | | v2 (frozen) | 0.552 [0.504 to 0.597] | 184/270 (68.1%) | 219/330 (66.4%) |
+| | | v1 | 0.538 [0.496 to 0.58] | 270/270 (100%) | 327/330 (99.1%) |
+| Held-out v1, 450 sessions (held out for v2, **seen** for v3) | Written by Claude after the v2 freeze, committed before v2 was scored (`dcce445`); v3 was then tuned on it | **v3** | **0.918** [0.893 to 0.941] | 4/180 (2.2%) [0.9-5.6%] | 195/270 (72.2%) [66.6-77.2%] |
+| | | v2 (frozen) | 0.563 [0.512 to 0.616] | 59/180 (32.8%) | 131/270 (48.5%) |
+| | | v1 | 0.495 [0.441 to 0.551] | 161/180 (89.4%) | 258/270 (95.6%) |
+| Tuning, 270 sessions (**seen** for v2 and v3) | Written by the project; v2 and v3 were tuned on it | **v3** | **1** [1 to 1] | 0/90 (0%) [0-4.1%] | 171/180 (95%) [90.8-97.3%] |
+| | | v2 (frozen) | 0.981 [0.955 to 1] | 3/90 (3.3%) | 180/180 (100%) |
+| | | v1 | 0.877 [0.827 to 0.92] | 72/90 (80%) | 180/180 (100%) |
 
-AUC CIs: stratified percentile bootstrap, 2000 resamples, paired across scorers; rate CIs: Wilson. Paired AUC differences on held-out v1: v3 - v2 0.355 [0.307 to 0.405], v3 - v1 0.424 [0.369 to 0.477], v2 - v1 0.069 [0.026 to 0.111]. Full tables per behaviour: [held-out v1](docs/results/heldout_eval.md), [tuning](docs/results/risk_eval.md).
+AUC CIs: stratified percentile bootstrap, 2000 resamples, paired across scorers; rate CIs: Wilson. Paired AUC differences on the blind set: v3 - v2 0 [-0.049 to 0.049], v3 - v1 0.013 [-0.044 to 0.07], v2 - v1 0.013 [-0.02 to 0.046]; on held-out v1: v3 - v2 0.355 [0.307 to 0.405], v3 - v1 0.424 [0.369 to 0.477], v2 - v1 0.069 [0.026 to 0.111]. Full tables per behaviour: [blind held-out](docs/results/heldout_blind_eval.md), [held-out v1](docs/results/heldout_eval.md), [tuning](docs/results/risk_eval.md).
+
+What the blind set shows (v3, threshold 40, 30 sessions per behaviour; [set file](server/src/sim/sets/heldout_blind.ts)):
+
+- On behaviours it has not seen, v3 barely separates honest from cheating sessions: the AUC CI reaches 0.502, and v3 is no better than v2 on this set.
+- Cheating that slips through (score under 40): reading sticky notes with eye-only glances (30/30), an impersonator who behaves normally (30/30), a cheater who sits in a deliberately dim room and leaves the seat 2-5 times for up to 4 minutes (30/30, mean score 5.2), an off-camera helper (6/30), a single quick tab search (3/30), a second-monitor reader (2/30) and an auto-typer (2/30). The dim-room cheater carries the degraded-evidence flag in 30/30 sessions, exactly like the honest poor-lighting sessions (30/30).
+- Honest sessions flagged: a non-touch-typist looking at the keyboard (30/30) and a candidate using allowed scratch paper (30/30), both scoring about as high as reading a phone on the lap (mean 73.8 and 73.5 against 73.3); a noisy home with people walking past (28/30); notifications, system dialogs and a page reload (21/30); copying and pasting their own code (21/30); a thinker who looks away (16/30); an unused docked second screen (13/30); assistive input such as dictation or an on-screen keyboard (10/30). Only the poor-lighting sessions are never flagged (0/30).
+- Caught reliably: several tab searches with pastes (30/30), a chatbot or notes app beside the exam (30/30), a phone held in view (30/30) and a phone on the lap (30/30, but see the keyboard and scratch-paper rows above).
 
 What changed from v2 to v3, and why. The v2 held-out evaluation (v2 frozen in `e3ab800`, held-out set v1 written by Claude, an AI coding agent, after the freeze and committed before scoring in `dcce445`) gave v2 an AUC of 0.563: it scored counts and total seconds per event type, so much cheating looked like honest noise (one look-up was one tab switch, like a notification; reading notes below the camera gave fewer "looking away" points than long thinking glances), and a dim room alone got 29/30 honest sessions flagged. v3 implements the change proposed then:
 
@@ -176,7 +186,7 @@ siege/
 │   ├── src/services/seb/     Config Key, request hashes, .seb generation, guard
 │   ├── src/services/sandbox/ process sandbox + grader
 │   ├── src/sim/behaviour/    raw-behaviour simulator (SessionScript), rendering through the client code, set format
-│   ├── src/sim/sets/         registered scenario sets (tuning, held-out v1, later blind sets)
+│   ├── src/sim/sets/         registered scenario sets (tuning, held-out v1, blind held-out)
 │   ├── src/sim/              frozen models, legacy generators, risk evaluation
 │   ├── src/scripts/seed.ts   demo data
 │   └── tests/                jest + supertest
@@ -195,8 +205,8 @@ siege/
 - Head pose is a landmark-geometry proxy, not gaze tracking. Its direction (down / up / side) and the brightness threshold for low light are checked on synthetic landmarks and pixels only, not calibrated on real faces or webcams.
 - The sandbox is process-level. Run it in containers or microVMs for open, high-stakes use (see [docs/sandbox.md](docs/sandbox.md)).
 - The SEB integration follows the published spec and is covered by tests, but has not yet been tried with a real SEB installation.
-- The risk evaluation uses only scripted sessions, written by the project (tuning set) and by an AI agent (held-out set v1), not real candidates. Neither set says how the score behaves on real exams; held-out set v1 showed that v2's tuning-set numbers were far too optimistic even on scripts.
-- v3 has so far been measured only on data it was tuned on. Until the blind held-out set is scored, treat its numbers as an upper bound, and the score as a way to order the review queue and point a reviewer at evidence, not as a verdict.
+- The risk evaluation uses only scripted sessions, written by the project (tuning set) and by an AI agent (held-out set v1 and the blind held-out set), not real candidates. No set says how the score behaves on real exams; held-out set v1 showed that v2's tuning-set numbers were far too optimistic even on scripts, and the blind set did the same for v3 (AUC 0.918 on seen data, 0.552 blind).
+- On the blind set v3 flags 62.6% of honest sessions at its threshold and misses eye-only note reading, impersonation and cheating in a dark room entirely. Use the score to order the review queue and point a reviewer at evidence, not as a verdict.
 - Not scoring camera evidence in low light removes the dim-room false flags but also blinds the score to cheating in a dark room; such sessions rely on the degraded-evidence flag and a human reviewer.
 - The simulator's raw behaviour is still a model: detector outputs (face counts, phone scores, brightness) are scripted, not produced by running the detectors on video.
 - The bootstrap CIs cover resampling of the scripted sessions only, not the choice of which behaviours were scripted.
@@ -212,6 +222,7 @@ Built by a team of three for PS-003. Git history: Sasi Visvan wrote the AI modul
 |---|---|
 | [Safe Exam Browser](docs/safe-exam-browser.md) | Policy modes, key verification, manual test steps |
 | [Code sandbox](docs/sandbox.md) | Isolation controls and limits |
+| [Risk evaluation, blind held-out](docs/results/heldout_blind_eval.md) | Blind set written by an AI agent after the v3 freeze, committed before scoring (`ba674d3`) |
 | [Risk evaluation, held-out v1](docs/results/heldout_eval.md) | Held out for v2, seen data for v3 |
 | [Risk evaluation, tuning](docs/results/risk_eval.md) | Tuning-set results (seen by every model, optimistic) |
 | [Held-out set specification](docs/HELDOUT_SPEC.md) | For the writer of a blind held-out set: threat model, behaviour API, protocol |

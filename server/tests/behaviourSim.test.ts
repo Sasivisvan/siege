@@ -183,7 +183,7 @@ describe('scenario sets', () => {
     expect(() => defineSet({ ...base, behaviours: [b('Bad Name', true), b('c', false)] })).toThrow();
   });
 
-  it('registers the tuning set and held-out set v1 with their status', () => {
-    expect(SETS.map((s) => [s.name, s.status])).toEqual([['tuning', 'tuning'], ['heldout_v1', 'seen']]);
+  it('registers the tuning set, held-out set v1 and the blind held-out set with their status', () => {
+    expect(SETS.map((s) => [s.name, s.status])).toEqual([['tuning', 'tuning'], ['heldout_v1', 'seen'], ['heldout_blind', 'blind']]);
   });
 });
