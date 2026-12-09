@@ -1,14 +1,15 @@
 // ============================================
 // SIEGE — Plagiarism Detector
 // ============================================
-// Lightweight code similarity detection based on
-// string-metrics and token Jaccard indexing.
+// Code similarity on normalized token sequences: identifiers,
+// numbers and strings are abstracted, then token 3-gram Jaccard
+// and token edit distance are combined.
 // ============================================
 
 /**
  * Calculates the Levenshtein distance between two strings.
  */
-function levenshteinDistance(a: string, b: string): number {
+function levenshteinDistance<T>(a: ArrayLike<T>, b: ArrayLike<T>): number {
   const matrix = Array.from({ length: a.length + 1 }, () => 
     new Array(b.length + 1).fill(0)
   );
@@ -30,33 +31,62 @@ function levenshteinDistance(a: string, b: string): number {
   return matrix[a.length][b.length];
 }
 
-/**
- * Tokenize source code into a set of standard tokens.
- * Basic implementation: strip comments, whitespace, and extract keywords/symbols.
- */
-function tokenize(code: string): Set<string> {
-  const cleanCode = code
-    .replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '') // Remove comments
-    .replace(/\s+/g, ' ');                   // Normalize whitespace
+const KEYWORDS = new Set([
+  // JS / TS
+  'function', 'return', 'if', 'else', 'for', 'while', 'do', 'let', 'const', 'var', 'class',
+  'new', 'this', 'import', 'export', 'from', 'async', 'await', 'try', 'catch', 'throw',
+  'switch', 'case', 'break', 'continue', 'of', 'in', 'typeof', 'null', 'undefined', 'true', 'false',
+  // Python
+  'def', 'elif', 'lambda', 'None', 'True', 'False', 'and', 'or', 'not', 'is', 'pass', 'with',
+  'as', 'yield', 'print', 'range', 'len',
+  // C / C++ / Java
+  'int', 'long', 'float', 'double', 'char', 'bool', 'void', 'public', 'private', 'static',
+  'struct', 'include', 'using', 'namespace', 'std', 'vector', 'string',
+]);
 
-  // Split by non-alphanumeric characters, keeping operators
-  const tokens = cleanCode.split(/([^\w\s])/).map(t => t.trim()).filter(t => t.length > 0);
-  return new Set(tokens);
+/**
+ * Tokenize source code into a normalized token sequence.
+ * Comments and whitespace are dropped; user identifiers become `ID`,
+ * numbers `NUM` and string literals `STR`, so renaming variables
+ * does not change the sequence (the classic JPlag/MOSS trick).
+ */
+export function tokenize(code: string): string[] {
+  const clean = code
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/.*|#.*/g, ' ');
+  const raw = clean.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|[^\s\w]/g) ?? [];
+  return raw.map((t) => {
+    if (/^["'`]/.test(t)) return 'STR';
+    if (/^\d/.test(t)) return 'NUM';
+    if (/^[A-Za-z_$]/.test(t)) return KEYWORDS.has(t) ? t : 'ID';
+    return t;
+  });
+}
+
+/** Multiset of token k-grams. */
+function kgrams(tokens: string[], k = 3): Map<string, number> {
+  const grams = new Map<string, number>();
+  for (let i = 0; i + k <= tokens.length; i++) {
+    const g = tokens.slice(i, i + k).join(' ');
+    grams.set(g, (grams.get(g) ?? 0) + 1);
+  }
+  return grams;
 }
 
 /**
- * Calculates Jaccard similarity between two sets of tokens.
+ * Weighted Jaccard similarity between two k-gram multisets.
  */
-function jaccardSimilarity(setA: Set<string>, setB: Set<string>): number {
-  if (setA.size === 0 && setB.size === 0) return 1.0;
-  
-  let intersectionSize = 0;
-  for (const token of setA) {
-    if (setB.has(token)) intersectionSize++;
+function jaccardSimilarity(a: Map<string, number>, b: Map<string, number>): number {
+  if (a.size === 0 && b.size === 0) return 1.0;
+  let inter = 0;
+  let union = 0;
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(key) ?? 0;
+    const y = b.get(key) ?? 0;
+    inter += Math.min(x, y);
+    union += Math.max(x, y);
   }
-  
-  const unionSize = setA.size + setB.size - intersectionSize;
-  return unionSize === 0 ? 0 : intersectionSize / unionSize;
+  return union === 0 ? 0 : inter / union;
 }
 
 export interface PlagiarismResult {
@@ -81,25 +111,24 @@ export function calculateSimilarity(
   sourceB: string,
   threshold: number = 80
 ): PlagiarismResult {
-  // 1. Token-based Jaccard Similarity (More robust to variable renaming)
+  // 1. Normalized token k-gram Jaccard (robust to renaming and reformatting)
   const tokensA = tokenize(sourceA);
   const tokensB = tokenize(sourceB);
-  const jaccard = jaccardSimilarity(tokensA, tokensB) * 100;
+  const jaccard = jaccardSimilarity(kgrams(tokensA), kgrams(tokensB)) * 100;
 
-  // 2. Exact String Similarity (Levenshtein)
-  // Optimization: If strings are massive, avoid Levenshtein to prevent hanging
-  let levenshteinSim = 0;
-  if (sourceA.length < 5000 && sourceB.length < 5000) {
-    const distance = levenshteinDistance(sourceA, sourceB);
-    const maxLength = Math.max(sourceA.length, sourceB.length);
+  // 2. Edit similarity over the normalized token sequences (order-aware).
+  //    Bounded to keep the O(n*m) matrix small.
+  let levenshteinSim: number;
+  if (tokensA.length < 2000 && tokensB.length < 2000) {
+    const distance = levenshteinDistance(tokensA, tokensB);
+    const maxLength = Math.max(tokensA.length, tokensB.length);
     levenshteinSim = maxLength === 0 ? 100 : ((maxLength - distance) / maxLength) * 100;
   } else {
-    // Fallback to Jaccard heavily if strings are too huge
-    levenshteinSim = jaccard; 
+    levenshteinSim = jaccard;
   }
 
-  // Combine scores: Give more weight to structural (Jaccard) token matching
-  const finalScore = (jaccard * 0.7) + (levenshteinSim * 0.3);
+  // Combine: structure (k-grams) weighted above order (edit distance)
+  const finalScore = (jaccard * 0.6) + (levenshteinSim * 0.4);
 
   return {
     similarityScore: Math.round(finalScore * 100) / 100,

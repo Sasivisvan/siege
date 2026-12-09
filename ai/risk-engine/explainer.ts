@@ -1,61 +1,39 @@
 // ============================================
 // SIEGE — Explainable Risk Output
 // ============================================
-// Generates human-readable risk explanations
-// for the recruiter review dashboard.
+// Turns a RiskResult into the sentence shown at the top of
+// the reviewer dashboard. Every claim in the sentence maps to
+// a row in the breakdown, so a reviewer can check it.
 // ============================================
 
-import { RISK_WEIGHTS } from './weights';
-import type { RiskBreakdown } from './scorer';
+import type { RiskBreakdown, RiskLevel } from './scorer';
+import { riskLevel } from './scorer';
 
-const SEVERITY_LABELS: Record<string, string> = {
-  TAB_SWITCH: 'switched tabs',
-  COPY_PASTE: 'pasted content into the editor',
-  FACE_MISSING: 'was not visible on camera',
-  MULTIPLE_FACES: 'had multiple people detected on camera',
-  KEYSTROKE_ANOMALY: 'exhibited abnormal typing patterns',
-  LIVENESS_FAIL: 'failed the liveness verification',
-  FULLSCREEN_EXIT: 'exited fullscreen mode',
-  API_MANIPULATION: 'showed signs of API/payload tampering',
-  PHONE_DETECTED: 'used a mobile phone during the exam',
-  HEAD_AWAY: 'looked away from the screen',
-  PLAGIARISM_DETECTED: 'submitted plagiarized code',
+const LEVEL_LABEL: Record<RiskLevel, string> = {
+  clean: 'Clean',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  critical: 'Critical',
 };
 
 /**
- * Generate a severity label for a given risk score.
- */
-function getSeverity(totalRisk: number): string {
-  if (totalRisk >= 90) return 'Critical';
-  if (totalRisk >= 75) return 'High';
-  if (totalRisk >= 50) return 'Medium';
-  if (totalRisk >= 25) return 'Low';
-  return 'Clean';
-}
-
-/**
- * Generate a human-readable explanation of the risk score.
- *
- * @param totalRisk - The total risk score (0-100)
- * @param breakdown - Per-event risk breakdown
- * @returns Formatted explanation string
+ * Generate a human-readable explanation of a risk score.
  *
  * @example
- * // Returns: "85% Risk — Critical. Candidate switched tabs 3 times.
- * //          Multiple people detected on camera 2 times."
+ * explainRisk(72.4, breakdown)
+ * // "72.4% risk (High). Main factors: Phone in view +38.1 (1 event),
+ * //  Left the exam tab +21.0 (4 events). Candidate had a phone visible ..."
  */
-export function explainRisk(
-  totalRisk: number,
-  breakdown: RiskBreakdown[]
-): string {
-  const severity = getSeverity(totalRisk);
-  const parts: string[] = [`${totalRisk}% Risk — ${severity}.`];
+export function explainRisk(totalRisk: number, breakdown: RiskBreakdown[]): string {
+  const head = `${totalRisk}% risk (${LEVEL_LABEL[riskLevel(totalRisk)]}).`;
+  const items = breakdown.filter((b) => b.count > 0);
+  if (items.length === 0) return `${head} No suspicious events were recorded.`;
 
-  for (const item of breakdown) {
-    if (item.count === 0) continue;
-    const label = SEVERITY_LABELS[item.eventType] || item.eventType;
-    parts.push(`Candidate ${label} ${item.count} time${item.count > 1 ? 's' : ''}.`);
-  }
-
-  return parts.join(' ');
+  const top = items
+    .slice(0, 3)
+    .map((b) => `${b.label} +${b.attributedRisk} (${b.count} event${b.count === 1 ? '' : 's'})`)
+    .join(', ');
+  const detail = items.map((b) => b.evidence).join(' ');
+  return `${head} Main factors: ${top}. ${detail}`;
 }

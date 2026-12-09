@@ -1,15 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import { explainRisk } from '../risk-engine/explainer';
+import { scoreEvents } from '../risk-engine/scorer';
 
-describe('Risk Explainer', () => {
-  it('should generate explanations for multiple events', () => {
-    const explanation = explainRisk(100, [
-      { eventType: 'PHONE_DETECTED', count: 1, contributedRisk: 80, maxRisk: 100 },
-      { eventType: 'HEAD_AWAY', count: 2, contributedRisk: 60, maxRisk: 60 }
+describe('risk explainer', () => {
+  it('explains a clean session', () => {
+    expect(explainRisk(0, [])).toBe('0% risk (Clean). No suspicious events were recorded.');
+  });
+
+  it('names the top factors with their attributed points and evidence', () => {
+    const r = scoreEvents([
+      { eventType: 'PHONE_DETECTED', timestamp: 1, metadata: { confidence: 0.9 } },
+      { eventType: 'TAB_SWITCH', timestamp: 2 },
+      { eventType: 'TAB_SWITCH', timestamp: 3 },
     ]);
-
-    expect(explanation).toContain('100% Risk — Critical');
-    expect(explanation).toContain('Candidate used a mobile phone during the exam 1 time.');
-    expect(explanation).toContain('Candidate looked away from the screen 2 times.');
+    const text = explainRisk(r.totalRisk, r.breakdown);
+    expect(text).toMatch(/^\d+(\.\d)?% risk \((Low|Medium|High|Critical)\)\./);
+    expect(text).toContain('Phone in view +');
+    expect(text).toContain('Left the exam tab +');
+    expect(text).toContain('switched away from the exam 2 times');
+    expect(text).toContain('peak detector confidence 90%');
   });
 });

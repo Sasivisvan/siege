@@ -44,3 +44,10 @@ describe('Plagiarism Detector', () => {
     expect(result.similarityScore).toBeLessThan(50);
   });
 });
+
+describe('tokenize', () => {
+  it('normalizes identifiers, numbers and strings', async () => {
+    const { tokenize } = await import('../plagiarism/detector');
+    expect(tokenize('let total = 42; // hi\nprint("x")')).toEqual(['let', 'ID', '=', 'NUM', ';', 'print', '(', 'STR', ')']);
+  });
+});

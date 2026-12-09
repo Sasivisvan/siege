@@ -2,10 +2,16 @@
 // SIEGE — Risk Engine Public API
 // ============================================
 
-export { calculateRisk } from './scorer';
-export type { EventCount, RiskBreakdown, RiskResult } from './scorer';
+export { scoreEvents, calculateRisk, riskLevel } from './scorer';
+export type { RiskEventInput, EventCount, RiskBreakdown, RiskResult, RiskLevel } from './scorer';
 
 export { explainRisk } from './explainer';
 
-export { RISK_WEIGHTS } from './weights';
-export type { RiskWeight } from './weights';
+export {
+  RISK_SIGNALS,
+  RISK_WEIGHTS,
+  RISK_BANDS,
+  INFORMATIONAL_EVENTS,
+  KNOWN_EVENT_TYPES,
+} from './weights';
+export type { RiskSignal, RiskWeight, EvidenceKind } from './weights';
