@@ -36,7 +36,7 @@ import { Exam } from '../models/Exam.js';
 import { generateToken } from '../middleware/auth.js';
 import { scoreEvents } from '../../../ai/risk-engine/scorer.js';
 import { scoreEventsV3, MODEL_V3 } from '../../../ai/risk-engine/scorerV3.js';
-import { FROZEN_MODEL, V1_AUTO_FLAG, changedModelFiles, v1Score } from './frozen.js';
+import { FROZEN_MODEL, FROZEN_MODEL_V3, V1_AUTO_FLAG, changedModelFiles, changedModelFilesV3, v1Score } from './frozen.js';
 import { auc, bootstrapAuc, mean, quantile, round, wilson, type AucCi } from './metrics.js';
 import { compareExpected, stringifyCompact } from './drift.js';
 import { SETS } from './sets/index.js';
@@ -47,7 +47,7 @@ import { TUNING_SEED, TUNING_PER_PROFILE } from './sets/tuning.js';
 
 const BOOTSTRAP = { resamples: 2000, seed: 12345 };
 const V2_THRESHOLD = FROZEN_MODEL.threshold;
-const V3_THRESHOLD = MODEL_V3.flag;
+const V3_THRESHOLD = FROZEN_MODEL_V3.threshold;
 const SWEEP = [20, 30, 40, 50, 60, 80];
 
 const RESULTS_DIR = path.resolve(__dirname, '../../../docs/results');
@@ -310,7 +310,7 @@ function markdown(set: ScenarioSet, s: Summary, method: string, live?: { v3Auc: 
     '',
     '| Scorer | ROC AUC [95% CI] | Honest flagged [95% CI] | Cheating flagged [95% CI] |',
     '|---|---|---|---|',
-    row(`**v3**, score >= ${V3_THRESHOLD}`, s.v3, s.v3.atThreshold),
+    row(`**v3** (frozen), score >= ${V3_THRESHOLD}`, s.v3, s.v3.atThreshold),
     row(`v2 (frozen e3ab800), score >= ${V2_THRESHOLD}`, s.v2, s.v2.atThreshold),
     row(`v1 hackathon weights, score >= ${V2_THRESHOLD}`, s.v1, s.v1.atThreshold),
     row(`v1 at its own auto-flag (>= ${V1_AUTO_FLAG})`, s.v1, s.v1.atV1AutoFlag),
@@ -372,6 +372,11 @@ async function main() {
     console.error(`The frozen v2 model changed (${changed.join(', ')}). The v2 numbers are only defined for it; see server/src/sim/frozen.ts.`);
     process.exit(1);
   }
+  const changedV3 = changedModelFilesV3();
+  if (changedV3.length || MODEL_V3.flag !== FROZEN_MODEL_V3.threshold) {
+    console.error(`The frozen v3 model changed (${changedV3.join(', ') || 'threshold'}). Results are only defined for it; see server/src/sim/frozen.ts.`);
+    process.exit(1);
+  }
   const sets = only.length ? SETS.filter((s) => only.includes(s.name)) : SETS;
   const unknown = only.filter((n) => !SETS.some((s) => s.name === n));
   if (unknown.length) throw new Error(`Unknown set(s): ${unknown.join(', ')}. Registered: ${SETS.map((s) => s.name).join(', ')} (server/src/sim/sets/index.ts)`);
@@ -408,7 +413,7 @@ async function main() {
         status: set.status,
         reproducibility: set.reproducibility,
         models: {
-          v3: { threshold: V3_THRESHOLD },
+          v3: { frozenOn: FROZEN_MODEL_V3.frozenOn, files: FROZEN_MODEL_V3.files, threshold: V3_THRESHOLD },
           v2: { frozenOn: FROZEN_MODEL.frozenOn, files: FROZEN_MODEL.files, threshold: V2_THRESHOLD },
           v1: { autoFlag: V1_AUTO_FLAG },
         },

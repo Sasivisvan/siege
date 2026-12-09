@@ -10,7 +10,7 @@ Scripted sessions rendered by the raw-behaviour simulator through the client der
 
 | Scorer | ROC AUC [95% CI] | Honest flagged [95% CI] | Cheating flagged [95% CI] |
 |---|---|---|---|
-| **v3**, score >= 40 | 1 [1 to 1] | 0/90 (0%) [0-4.1%] | 171/180 (95%) [90.8-97.3%] |
+| **v3** (frozen), score >= 40 | 1 [1 to 1] | 0/90 (0%) [0-4.1%] | 171/180 (95%) [90.8-97.3%] |
 | v2 (frozen e3ab800), score >= 40 | 0.981 [0.955 to 1] | 3/90 (3.3%) [1.1-9.3%] | 180/180 (100%) [97.9-100%] |
 | v1 hackathon weights, score >= 40 | 0.877 [0.827 to 0.92] | 72/90 (80%) [70.6-87%] | 180/180 (100%) [97.9-100%] |
 | v1 at its own auto-flag (>= 90) | 0.877 [0.827 to 0.92] | 24/90 (26.7%) [18.6-36.6%] | 164/180 (91.1%) [86-94.5%] |

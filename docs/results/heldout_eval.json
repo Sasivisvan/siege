@@ -15,6 +15,20 @@
   },
   "models": {
     "v3": {
+      "frozenOn": "2026-12-10",
+      "files": {
+        "ai/risk-engine/signalsV3.ts": "f1b9d592ef7c6fe10ceefbba22b545b22e380b45913d122451e6d0acd407dc95",
+        "ai/risk-engine/scorerV3.ts": "0f1a8e8abf1ecd9b5dd4c0e8e7b324c5904764b4ce0fd6a8dfc6cbe666b1ed90",
+        "ai/client-vision/episodes.ts": "c6330bd88706e18a95b1c2070e13427a5366cc77598ba49dade0401b061e0f05",
+        "ai/client-vision/headPose.ts": "4b19879f312e32f202cf5d663b9740de6a2c0fdc694b0314b37f114f0e2a42c1",
+        "ai/client-vision/lighting.ts": "d01567834f1049ac0b90eaaf9ad5210bc073f6265f541e243415e55f5bf06ab9",
+        "ai/client-signals/browser.ts": "2c69a547981569bd015360e5a1f1a9cf47dc7e33093e0e4581b7cde24dbe0524",
+        "ai/client-signals/keystrokes.ts": "5bc9eb1a89f095f5d58dae0a4ca98c03f33adff22a41a9955caf6cc97b0644d3",
+        "server/src/sim/behaviour/script.ts": "ac31b4c3953c61a072ef34b878cdf447ce257d5e07b6caddaf1d68ed9413af8a",
+        "server/src/sim/behaviour/render.ts": "e77ac3b277fe7c3980dc6778a1c2691f44f623173163c0b4ec94b5a3e3257a7c",
+        "server/src/sim/behaviour/sets.ts": "d19dee4f38117a0ae007d9f198a7a73150420bcee05becdbca0a5e5b893d3dff",
+        "server/src/sim/behaviour/legacy.ts": "82b969bfd53dff00d3555c9f99241ffd6480ac19a959a71944085bf517f939df"
+      },
       "threshold": 40
     },
     "v2": {
