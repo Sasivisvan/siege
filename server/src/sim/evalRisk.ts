@@ -25,28 +25,12 @@ import { Exam } from '../models/Exam.js';
 import { generateToken } from '../middleware/auth.js';
 import { RISK_BANDS } from '../../../ai/risk-engine/index.js';
 import { generateSession, makeRng, HONEST_PROFILES, SUSPICIOUS_PROFILES, type ProfileName } from './scenarios.js';
+import { v1Score } from './frozen.js';
 
 const PER_PROFILE = Number(process.env.EVAL_PER_PROFILE || 30);
 const SEED = Number(process.env.EVAL_SEED || 7);
 
 interface Row { profile: ProfileName; honest: boolean; risk: number; v1: number; level: string; events: number }
-
-// The original (v1) server weights from the hackathon build, for comparison:
-// score = min(100, sum over types of min(count * perEvent, cap)).
-const V1_WEIGHTS: Record<string, { perEvent: number; cap: number }> = {
-  TAB_SWITCH: { perEvent: 15, cap: 45 }, COPY_PASTE: { perEvent: 20, cap: 60 },
-  FACE_MISSING: { perEvent: 30, cap: 60 }, MULTIPLE_FACES: { perEvent: 50, cap: 100 },
-  KEYSTROKE_ANOMALY: { perEvent: 10, cap: 30 }, LIVENESS_FAIL: { perEvent: 40, cap: 40 },
-  FULLSCREEN_EXIT: { perEvent: 15, cap: 45 }, API_MANIPULATION: { perEvent: 100, cap: 100 },
-  PHONE_DETECTED: { perEvent: 80, cap: 100 }, HEAD_AWAY: { perEvent: 30, cap: 60 },
-};
-function v1Score(events: Array<{ eventType: string }>): number {
-  const counts = new Map<string, number>();
-  for (const e of events) counts.set(e.eventType, (counts.get(e.eventType) ?? 0) + 1);
-  let total = 0;
-  for (const [t, c] of counts) if (V1_WEIGHTS[t]) total += Math.min(c * V1_WEIGHTS[t].perEvent, V1_WEIGHTS[t].cap);
-  return Math.min(100, total);
-}
 
 function auc(pos: number[], neg: number[]): number {
   // Probability a random suspicious session scores above a random honest one (ties = 0.5)
