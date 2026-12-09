@@ -85,7 +85,8 @@ describe('risk scorer v2', () => {
   });
 
   it('flags at the FLAG band', () => {
-    expect(riskLevel(RISK_BANDS.FLAG)).toBe('high');
+    expect(riskLevel(RISK_BANDS.FLAG)).toBe('medium');
+    expect(riskLevel(RISK_BANDS.HIGH)).toBe('high');
     expect(riskLevel(RISK_BANDS.CRITICAL)).toBe('critical');
     expect(riskLevel(RISK_BANDS.LOW - 0.1)).toBe('clean');
   });

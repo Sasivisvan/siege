@@ -1,7 +1,7 @@
 {
   "name": "siege-server",
   "version": "1.0.0",
-  "description": "SIEGE — AI-Powered Secure Assessment & Integrity Platform (Backend)",
+  "description": "SIEGE \u2014 AI-Powered Secure Assessment & Integrity Platform (Backend)",
   "main": "src/index.ts",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -10,7 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json",
     "seed": "tsx src/scripts/seed.ts",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "eval:risk": "NODE_ENV=test tsx src/sim/evalRisk.ts"
   },
   "keywords": [
     "assessment",

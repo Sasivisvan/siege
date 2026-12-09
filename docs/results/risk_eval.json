@@ -1,0 +1,167 @@
+{
+  "generatedAt": "2026-12-09T15:42:25.521Z",
+  "method": "Scripted sessions (server/src/sim/scenarios.ts, seeded PRNG) sent through the real API: POST /api/exams/:id/start, HMAC-signed POST /api/telemetry batches of 5, GET /api/sessions/:id/risk. In-memory MongoDB, single process.",
+  "seed": 7,
+  "sessions": 270,
+  "perProfile": [
+    {
+      "profile": "honest_calm",
+      "group": "honest",
+      "n": 30,
+      "mean": 6.9,
+      "min": 0,
+      "median": 6.2,
+      "max": 23.3,
+      "flaggedAt40": 0,
+      "v1Mean": 42.5
+    },
+    {
+      "profile": "honest_fidgety",
+      "group": "honest",
+      "n": 30,
+      "mean": 20.3,
+      "min": 7.3,
+      "median": 21.5,
+      "max": 33.9,
+      "flaggedAt40": 0,
+      "v1Mean": 72.3
+    },
+    {
+      "profile": "honest_bad_lighting",
+      "group": "honest",
+      "n": 30,
+      "mean": 23.5,
+      "min": 7.3,
+      "median": 22.2,
+      "max": 64.1,
+      "flaggedAt40": 3,
+      "v1Mean": 79.8
+    },
+    {
+      "profile": "phone_user",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 71.3,
+      "min": 57.3,
+      "median": 72.7,
+      "max": 79.8,
+      "flaggedAt40": 30,
+      "v1Mean": 100
+    },
+    {
+      "profile": "helper_in_room",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 66,
+      "min": 51.3,
+      "median": 68.5,
+      "max": 78,
+      "flaggedAt40": 30,
+      "v1Mean": 100
+    },
+    {
+      "profile": "tab_hopper",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 56.7,
+      "min": 45.8,
+      "median": 57.1,
+      "max": 61.8,
+      "flaggedAt40": 30,
+      "v1Mean": 99.3
+    },
+    {
+      "profile": "copy_paster",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 52.6,
+      "min": 44.5,
+      "median": 52.8,
+      "max": 63.5,
+      "flaggedAt40": 30,
+      "v1Mean": 98.5
+    },
+    {
+      "profile": "absent_candidate",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 52,
+      "min": 48.3,
+      "median": 51.4,
+      "max": 57.8,
+      "flaggedAt40": 30,
+      "v1Mean": 78.2
+    },
+    {
+      "profile": "subtle_cheater",
+      "group": "suspicious",
+      "n": 30,
+      "mean": 53.2,
+      "min": 42,
+      "median": 55.1,
+      "max": 61.1,
+      "flaggedAt40": 30,
+      "v1Mean": 97.3
+    }
+  ],
+  "auc": 0.981,
+  "v1Baseline": {
+    "auc": 0.877,
+    "honestMean": 64.9,
+    "honestAtOrAbove60": 72,
+    "honestAt100": 11,
+    "suspiciousAt100": 137
+  },
+  "thresholds": [
+    {
+      "threshold": 20,
+      "honestFlagged": 32,
+      "honestTotal": 90,
+      "suspiciousFlagged": 180,
+      "suspiciousTotal": 180
+    },
+    {
+      "threshold": 30,
+      "honestFlagged": 7,
+      "honestTotal": 90,
+      "suspiciousFlagged": 180,
+      "suspiciousTotal": 180
+    },
+    {
+      "threshold": 40,
+      "honestFlagged": 3,
+      "honestTotal": 90,
+      "suspiciousFlagged": 180,
+      "suspiciousTotal": 180
+    },
+    {
+      "threshold": 50,
+      "honestFlagged": 3,
+      "honestTotal": 90,
+      "suspiciousFlagged": 154,
+      "suspiciousTotal": 180
+    },
+    {
+      "threshold": 60,
+      "honestFlagged": 1,
+      "honestTotal": 90,
+      "suspiciousFlagged": 63,
+      "suspiciousTotal": 180
+    },
+    {
+      "threshold": 80,
+      "honestFlagged": 0,
+      "honestTotal": 90,
+      "suspiciousFlagged": 0,
+      "suspiciousTotal": 180
+    }
+  ],
+  "honestMax": 64.1,
+  "suspiciousMin": 42,
+  "telemetryBatchLatencyMs": {
+    "batches": 503,
+    "p50": 4.9,
+    "p95": 20.6
+  },
+  "wallClockSeconds": 8
+}

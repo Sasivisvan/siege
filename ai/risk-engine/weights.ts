@@ -155,13 +155,18 @@ export const KNOWN_EVENT_TYPES = [
   ...INFORMATIONAL_EVENTS,
 ];
 
-/** Risk bands. A session at or above FLAG goes to the review queue. */
+/**
+ * Risk bands. A session at or above FLAG goes to the human review queue.
+ * FLAG = 40 was chosen on the scripted evaluation (docs/results/risk_eval.md):
+ * at 40, 3/90 honest scripts vs 180/180 suspicious scripts were flagged;
+ * at 60, 1/90 vs 63/180. The score is advisory; a reviewer decides.
+ */
 export const RISK_BANDS = {
   LOW: 20,
   MEDIUM: 40,
   HIGH: 60,
   CRITICAL: 80,
-  FLAG: 60,
+  FLAG: 40,
 } as const;
 
 /**
