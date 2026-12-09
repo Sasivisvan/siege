@@ -4,13 +4,13 @@
 // Server-side risk recalculation from raw telemetry.
 // NEVER trusts the frontend's math: the client only
 // reports events; scoring happens here, using the shared
-// explainable model in ai/risk-engine.
+// explainable model v3 in ai/risk-engine (scorerV3.ts).
 // ============================================
 
 import mongoose from 'mongoose';
 import { TelemetryEvent } from '../models/TelemetryEvent.js';
 import { Session } from '../models/Session.js';
-import { scoreEvents, explainRisk } from '../../../ai/risk-engine/index.js';
+import { scoreEventsV3, explainRisk } from '../../../ai/risk-engine/index.js';
 import type { RiskScore } from '../types/index.js';
 
 /**
@@ -26,7 +26,7 @@ export async function recalculateSessionRisk(sessionId: string): Promise<RiskSco
     { eventType: 1, timestamp: 1, metadata: 1, _id: 0 }
   ).lean();
 
-  const result = scoreEvents(
+  const result = scoreEventsV3(
     events.map((e) => ({
       eventType: e.eventType,
       timestamp: e.timestamp,
@@ -51,7 +51,8 @@ export async function recalculateSessionRisk(sessionId: string): Promise<RiskSco
     level: result.level,
     flagged: result.flagged,
     breakdown: result.breakdown,
-    explanation: explainRisk(result.totalRisk, result.breakdown),
+    evidenceQuality: result.evidenceQuality,
+    explanation: explainRisk(result.totalRisk, result.breakdown, result.evidenceQuality.reasons),
     lastUpdated: Date.now(),
   };
 }

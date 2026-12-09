@@ -1,11 +1,11 @@
-import { RISK_BANDS } from '@ai/risk-engine/weights';
-import { riskLevel } from '@ai/risk-engine/scorer';
+import { RISK_BANDS_V3 as RISK_BANDS } from '@ai/risk-engine/signalsV3';
+import { riskLevelV3 as riskLevel } from '@ai/risk-engine/scorerV3';
 
 type RiskMeterProps = {
   score: number;
 };
 
-// Same bands as the server's risk engine (ai/risk-engine/weights.ts)
+// Same bands as the server's risk engine (ai/risk-engine/signalsV3.ts)
 function getRiskColor(score: number): string {
   if (score >= RISK_BANDS.CRITICAL) return '#ff4d4d';
   if (score >= RISK_BANDS.HIGH) return '#ff9f43';

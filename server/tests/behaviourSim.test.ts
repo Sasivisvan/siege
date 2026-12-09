@@ -4,6 +4,8 @@ import { replayLegacy, legacyToScript } from '../src/sim/behaviour/legacy.js';
 import { generateSession, makeRng, HONEST_PROFILES, SUSPICIOUS_PROFILES } from '../src/sim/scenarios.js';
 import { generateHeldoutSessions } from '../src/sim/heldout.js';
 import { ACCEPTED_EVENT_TYPES } from '../../ai/risk-engine/index.js';
+import { defineSet } from '../src/sim/behaviour/sets.js';
+import { SETS } from '../src/sim/sets/index.js';
 
 const of = (ev: Array<{ eventType: string }>, type: string) => ev.filter((e) => e.eventType === type) as any[];
 
@@ -151,5 +153,37 @@ describe('legacy sets replayed through the simulator', () => {
   it('translates low-light legacy sessions into a dark room', () => {
     const script = legacyToScript([{ eventType: 'FACE_MISSING', timestamp: 1000, metadata: { durationMs: 6000, reason: 'low_light' } }], 45);
     expect(script.roomLuma).toBeLessThan(60);
+  });
+});
+
+describe('scenario sets', () => {
+  const example = () =>
+    defineSet({
+      name: 'example', title: 'Example', writtenBy: 'test', writtenOn: '2026-12-10', authorKnowledge: 'n/a',
+      baseSeed: 99, sessionsPerBehaviour: 3, examMinutes: [20, 40],
+      behaviours: [
+        { name: 'calm', honest: true, description: 'looks up once', script: (s, rng) => s.lookAway({ at: rng.range(60, 600), seconds: 8, direction: 'up' }) },
+        { name: 'tabber', honest: false, description: 'one tab switch', script: (s, rng) => s.switchTab({ at: rng.range(60, 600), seconds: 30 }) },
+      ],
+    });
+
+  it('defineSet renders sessions deterministically from seeds', () => {
+    const a = example().sessions();
+    expect(a).toHaveLength(6);
+    expect(example().sessions()).toEqual(a);
+    expect(a.filter((s: any) => s.group === 'tabber').every((s: any) => s.events.some((e: any) => e.eventType === 'TAB_SWITCH'))).toBe(true);
+    for (const s of a) expect(s.examMinutes).toBeGreaterThanOrEqual(20);
+  });
+
+  it('rejects malformed sets', () => {
+    const base = { name: 'x', title: 'x', writtenBy: 't', writtenOn: 'd', authorKnowledge: '', baseSeed: 1, sessionsPerBehaviour: 1, examMinutes: [10, 10] as [number, number] };
+    const b = (name: string, honest: boolean) => ({ name, honest, description: '', script: () => undefined });
+    expect(() => defineSet({ ...base, examMinutes: [10, 10], behaviours: [b('a', true)] })).toThrow();
+    expect(() => defineSet({ ...base, behaviours: [b('a', true), b('a', false)] })).toThrow();
+    expect(() => defineSet({ ...base, behaviours: [b('Bad Name', true), b('c', false)] })).toThrow();
+  });
+
+  it('registers the tuning set and held-out set v1 with their status', () => {
+    expect(SETS.map((s) => [s.name, s.status])).toEqual([['tuning', 'tuning'], ['heldout_v1', 'seen']]);
   });
 });

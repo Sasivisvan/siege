@@ -65,14 +65,13 @@ export function bootstrapAuc(
   pos: number[][],
   neg: number[][],
   opts: BootstrapOptions = {}
-): { perScorer: AucCi[]; diff01: AucCi | null } {
+): { perScorer: AucCi[]; diff01: AucCi | null; diff: (i: number, j: number) => AucCi } {
   const B = opts.resamples ?? 2000;
   const level = opts.level ?? 0.95;
   const rng = makeRng(opts.seed ?? 12345);
   const nP = pos[0].length;
   const nN = neg[0].length;
   const samples: number[][] = pos.map(() => []);
-  const diffs: number[] = [];
   const ip = new Array<number>(nP);
   const iN = new Array<number>(nN);
   for (let b = 0; b < B; b++) {
@@ -80,14 +79,16 @@ export function bootstrapAuc(
     for (let i = 0; i < nN; i++) iN[i] = Math.floor(rng.next() * nN);
     const a = pos.map((p, s) => auc(ip.map((i) => p[i]), iN.map((i) => neg[s][i])));
     a.forEach((v, s) => samples[s].push(v));
-    if (a.length >= 2) diffs.push(a[0] - a[1]);
   }
   const lo = (1 - level) / 2;
   const ci = (xs: number[], point: number): AucCi => ({ auc: point, lo: quantile(xs, lo), hi: quantile(xs, 1 - lo) });
   const points = pos.map((p, s) => auc(p, neg[s]));
+  // Paired differences: the same resample indices for every scorer.
+  const diff = (i: number, j: number): AucCi => ci(samples[i].map((x, b) => x - samples[j][b]), points[i] - points[j]);
   return {
     perScorer: samples.map((xs, s) => ci(xs, points[s])),
-    diff01: pos.length >= 2 ? ci(diffs, points[0] - points[1]) : null,
+    diff01: pos.length >= 2 ? diff(0, 1) : null,
+    diff,
   };
 }
 

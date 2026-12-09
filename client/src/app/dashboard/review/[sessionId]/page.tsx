@@ -11,6 +11,8 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 
 interface Factor {
+  /** v3 signal id (unique per row). */
+  signal?: string;
   eventType: string;
   label: string;
   category: string;
@@ -22,6 +24,13 @@ interface Factor {
   maxConfidence: number | null;
   evidence: string;
   hard: boolean;
+  /** v3: false for degraded evidence (shown, not scored). */
+  scored?: boolean;
+}
+
+interface EvidenceQuality {
+  degraded: boolean;
+  reasons: string[];
 }
 
 interface Detail {
@@ -38,7 +47,7 @@ interface Detail {
     review: { decision: string; notes?: string; reviewedAt?: string; reviewerId?: { name: string } };
   };
   exam: { id: string; title: string; duration: number; seb: { mode: string } };
-  risk: { totalRisk: number; level: string; flagged: boolean; explanation: string; breakdown: Factor[] };
+  risk: { totalRisk: number; level: string; flagged: boolean; explanation: string; breakdown: Factor[]; evidenceQuality?: EvidenceQuality };
   events: Array<{ id: string; eventType: string; timestamp: number; metadata: Record<string, unknown>; questionIndex?: number }>;
   questions: Array<{
     id: string;
@@ -179,11 +188,16 @@ export default function SessionReviewPage() {
 
       <article className="card stack" data-testid="risk-breakdown">
         <h3 style={{ margin: 0 }}>Why this score</h3>
+        {risk.evidenceQuality?.degraded && (
+          <div className="badge warning" data-testid="evidence-degraded" style={{ display: 'block', whiteSpace: 'normal', padding: '8px 10px' }}>
+            Degraded evidence: {risk.evidenceQuality.reasons.join('; ')}. Camera evidence recorded in these conditions is listed below but not scored. Review the session yourself.
+          </div>
+        )}
         <p style={{ margin: 0 }}>{risk.explanation}</p>
         {risk.breakdown.length > 0 && (
           <div className="stack" style={{ gap: 10 }}>
             {risk.breakdown.map((f) => (
-              <div key={f.eventType}>
+              <div key={f.signal ?? f.eventType} style={f.scored === false ? { opacity: 0.6 } : undefined}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
                   <span>
                     <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: CATEGORY_COLOR[f.category], marginRight: 8 }} />

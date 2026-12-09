@@ -30,7 +30,10 @@ describe('bootstrapAuc', () => {
   it('is deterministic for a seed and brackets the point estimate', () => {
     const a = bootstrapAuc([pos, pos2], [neg, neg2], { resamples: 300, seed: 9 });
     const b = bootstrapAuc([pos, pos2], [neg, neg2], { resamples: 300, seed: 9 });
-    expect(a).toEqual(b);
+    expect(a.perScorer).toEqual(b.perScorer);
+    expect(a.diff01).toEqual(b.diff01);
+    expect(a.diff(0, 1)).toEqual(a.diff01);
+    expect(a.diff(1, 0).auc).toBeCloseTo(-a.diff01!.auc, 12);
     for (const c of a.perScorer) {
       expect(c.lo).toBeLessThanOrEqual(c.auc);
       expect(c.hi).toBeGreaterThanOrEqual(c.auc);

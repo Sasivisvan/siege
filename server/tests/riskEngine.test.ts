@@ -3,6 +3,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { recalculateSessionRisk } from '../src/services/riskEngine.js';
 import { TelemetryEvent } from '../src/models/TelemetryEvent.js';
 import { Session } from '../src/models/Session.js';
+import { RISK_SIGNALS_V3 } from '../../ai/risk-engine/index.js';
 
 let mongoServer: MongoMemoryServer;
 
@@ -48,14 +49,26 @@ describe('recalculateSessionRisk', () => {
     expect(result.explanation).toContain('Clean');
   });
 
-  it('saturates repeated tab switches below the TAB_SWITCH cap', async () => {
+  it('saturates repeated focus losses below the FOCUS_LOST cap (v3)', async () => {
     const session = await newSession();
-    await addEvents(session, Array.from({ length: 12 }, () => ({ eventType: 'TAB_SWITCH' })));
+    await addEvents(session, Array.from({ length: 12 }, () => ({ eventType: 'TAB_SWITCH', metadata: { type: 'blur' } })));
     const result = await recalculateSessionRisk(session._id.toString());
-    expect(result.totalRisk).toBeGreaterThan(40);
-    expect(result.totalRisk).toBeLessThanOrEqual(45);
-    expect(result.breakdown[0].count).toBe(12);
-    expect(result.explanation).toContain('switched away from the exam 12 times');
+    expect(result.totalRisk).toBeGreaterThan(0.9 * RISK_SIGNALS_V3.FOCUS_LOST.cap);
+    expect(result.totalRisk).toBeLessThanOrEqual(RISK_SIGNALS_V3.FOCUS_LOST.cap);
+    expect(result.breakdown[0]).toMatchObject({ signal: 'FOCUS_LOST', eventType: 'TAB_SWITCH', count: 12 });
+    expect(result.explanation).toContain('moved focus away from the exam (page still visible) 12 times');
+  });
+
+  it('reports degraded evidence instead of scoring face loss in low light', async () => {
+    const session = await newSession();
+    await addEvents(session, [
+      { eventType: 'ENV_CHECK', metadata: { meanLuma: 30, lowLight: true, frames: 5 } },
+      { eventType: 'FACE_MISSING', metadata: { durationMs: 30_000, lowLight: true } },
+    ]);
+    const result = await recalculateSessionRisk(session._id.toString());
+    expect(result.totalRisk).toBe(0);
+    expect(result.evidenceQuality.degraded).toBe(true);
+    expect(result.explanation).toContain('Evidence quality: degraded');
   });
 
   it('flags the session for review without ending it', async () => {

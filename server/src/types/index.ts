@@ -113,15 +113,16 @@ export interface TelemetryResponse {
 
 // --- Risk ---
 
-export type { RiskBreakdown } from '../../../ai/risk-engine/index.js';
-import type { RiskBreakdown, RiskLevel } from '../../../ai/risk-engine/index.js';
+export type { RiskBreakdownV3 as RiskBreakdown } from '../../../ai/risk-engine/index.js';
+import type { RiskBreakdownV3, RiskLevelV3, EvidenceQuality } from '../../../ai/risk-engine/index.js';
 
 export interface RiskScore {
   sessionId: string;
   totalRisk: number;
-  level: RiskLevel;
+  level: RiskLevelV3;
   flagged: boolean;
-  breakdown: RiskBreakdown[];
+  breakdown: RiskBreakdownV3[];
+  evidenceQuality: EvidenceQuality;
   explanation: string;
   lastUpdated: number;
 }
@@ -172,7 +173,7 @@ export interface AuthenticatedRequest extends Request {
 
 // --- Risk Weights ---
 
-export { RISK_WEIGHTS, RISK_SIGNALS, RISK_BANDS } from '../../../ai/risk-engine/index.js';
+export { RISK_WEIGHTS, RISK_SIGNALS, RISK_BANDS, RISK_SIGNALS_V3, RISK_BANDS_V3 } from '../../../ai/risk-engine/index.js';
 export type { RiskWeight } from '../../../ai/risk-engine/index.js';
 
 /** Backwards-compatible thresholds (used by analytics). */
