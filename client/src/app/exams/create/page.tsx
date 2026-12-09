@@ -24,15 +24,20 @@ function CreateExamForm() {
   const [isPublished, setIsPublished] = useState(false);
   const [attachments, setAttachments] = useState<Array<{id: string, title: string}>>([]);
 
-  // Tabs: 'manual' | 'bulk-text' | 'excel' | 'ai'
-  const [activeTab, setActiveTab] = useState<'manual' | 'bulk-text' | 'excel' | 'ai'>('manual');
+  // Tabs: 'manual' | 'bulk-text' | 'excel'
+  const [activeTab, setActiveTab] = useState<'manual' | 'bulk-text' | 'excel'>('manual');
 
   // Importer states
   const [bulkText, setBulkText] = useState('');
-  const [aiTopic, setAiTopic] = useState('');
-  const [aiDifficulty, setAiDifficulty] = useState('medium');
-  const [aiCount, setAiCount] = useState('5');
-  const [aiType, setAiType] = useState('mcq');
+  // Proctoring & lockdown settings
+  const [webcamRequired, setWebcamRequired] = useState(true);
+  const [fullscreenRequired, setFullscreenRequired] = useState(true);
+  const [copyPasteBlocked, setCopyPasteBlocked] = useState(true);
+  const [showRiskToCandidate, setShowRiskToCandidate] = useState(false);
+  const [sebMode, setSebMode] = useState<'off' | 'optional' | 'required'>('optional');
+  const [sebQuitPassword, setSebQuitPassword] = useState('');
+  const [sebAllowedUrls, setSebAllowedUrls] = useState('');
+  const [sebBeks, setSebBeks] = useState('');
 
   const [questions, setQuestions] = useState<any[]>([
     { title: '', description: '', topic: 'General', difficulty: 'medium', type: 'mcq', points: 10, options: ['', '', '', ''], correctOption: 0 }
@@ -176,34 +181,6 @@ function CreateExamForm() {
     }
   };
 
-  const handleGenerateAIQuestions = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      // Mock generated list for styling or fallback to Ollama/LLM router
-      const count = parseInt(aiCount, 10) || 3;
-      const generated: any[] = [];
-      for (let i = 1; i <= count; i++) {
-        generated.push({
-          title: `AI Prompt - ${aiTopic} Diagnostic Q${i}`,
-          description: `Analyze the foundational components of ${aiTopic} and evaluate correctness.`,
-          topic: aiTopic || 'General',
-          difficulty: aiDifficulty,
-          type: aiType,
-          points: 10,
-          options: aiType !== 'coding' ? ['Choice Alpha', 'Choice Beta', 'Choice Gamma', 'Choice Delta'] : ['', '', '', ''],
-          correctOption: 0
-        });
-      }
-      setQuestions(generated);
-      setActiveTab('manual');
-    } catch (err) {
-      setError('AI generation service currently unavailable.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -221,10 +198,26 @@ function CreateExamForm() {
           scheduledEnd: scheduledEnd ? new Date(scheduledEnd).toISOString() : undefined,
           isPublished,
           attachments: attachments.map(a => a.id),
-          questions: questions.map(q => ({
-            ...q,
-            points: typeof q.points === 'string' ? parseInt(q.points, 10) : q.points
-          }))
+          settings: {
+            webcamRequired,
+            fullscreenRequired,
+            copyPasteBlocked,
+            showRiskToCandidate,
+            seb: {
+              mode: sebMode,
+              ...(sebQuitPassword && { quitPassword: sebQuitPassword }),
+              allowedUrls: sebAllowedUrls.split('\n').map(s => s.trim()).filter(Boolean),
+              browserExamKeys: sebBeks.split(/[\s,]+/).map(s => s.trim()).filter(Boolean),
+            },
+          },
+          questions: questions.map(q => {
+            const base = { ...q, points: typeof q.points === 'string' ? parseInt(q.points, 10) : q.points };
+            if (q.type === 'coding') {
+              const { options, correctOption, ...rest } = base;
+              return { ...rest, languages: q.languages?.length ? q.languages : ['javascript', 'python'], testCases: (q.testCases ?? []).filter((t: any) => t.input !== '' || t.expectedOutput !== '') };
+            }
+            return base;
+          })
         })
       });
       router.push(classroomId ? `/classrooms/${classroomId}` : '/dashboard');
@@ -312,11 +305,47 @@ function CreateExamForm() {
         </div>
 
         {/* --- Creation Tabs --- */}
+        <div className="card stack" data-testid="lockdown-settings">
+          <h3>Proctoring and lockdown</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <label style={{ display: 'flex', gap: 8 }}><input type="checkbox" checked={webcamRequired} onChange={e => setWebcamRequired(e.target.checked)} /> Webcam AI proctoring</label>
+            <label style={{ display: 'flex', gap: 8 }}><input type="checkbox" checked={fullscreenRequired} onChange={e => setFullscreenRequired(e.target.checked)} /> Require fullscreen (normal browsers)</label>
+            <label style={{ display: 'flex', gap: 8 }}><input type="checkbox" checked={copyPasteBlocked} onChange={e => setCopyPasteBlocked(e.target.checked)} /> Block copy / paste</label>
+            <label style={{ display: 'flex', gap: 8 }}><input type="checkbox" checked={showRiskToCandidate} onChange={e => setShowRiskToCandidate(e.target.checked)} /> Show live risk score to candidate</label>
+          </div>
+          <div className="field">
+            <label>Safe Exam Browser</label>
+            <select value={sebMode} onChange={e => setSebMode(e.target.value as 'off' | 'optional' | 'required')} data-testid="seb-mode">
+              <option value="required">Required: the exam API refuses requests without valid SEB keys</option>
+              <option value="optional">Optional: verified when used; not using it is a small risk factor</option>
+              <option value="off">Off: normal browser with AI proctoring only</option>
+            </select>
+          </div>
+          {sebMode !== 'off' && (
+            <>
+              <div className="field">
+                <label>SEB quit password (optional, stored as SHA-256)</label>
+                <input type="password" value={sebQuitPassword} onChange={e => setSebQuitPassword(e.target.value)} placeholder="Proctor-only password to quit SEB early" />
+              </div>
+              <div className="field">
+                <label>Extra allowed URLs (one per line, SEB filter syntax)</label>
+                <textarea rows={2} value={sebAllowedUrls} onChange={e => setSebAllowedUrls(e.target.value)} placeholder="https://docs.python.org/*" />
+              </div>
+              <div className="field">
+                <label>Browser Exam Keys (optional; from SEB Config Tool, one per SEB version)</label>
+                <textarea rows={2} value={sebBeks} onChange={e => setSebBeks(e.target.value)} placeholder="64-character hex keys" style={{ fontFamily: 'monospace' }} />
+              </div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--muted)', margin: 0 }}>
+                SIEGE generates the .seb configuration and its Config Key; candidates get a seb:// launch link on the exam page.
+              </p>
+            </>
+          )}
+        </div>
+
         <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--panel-border)', paddingBottom: '8px' }}>
           <button type="button" className={`button ${activeTab === 'manual' ? 'primary' : ''}`} onClick={() => setActiveTab('manual')}>Manual Creator</button>
           <button type="button" className={`button ${activeTab === 'bulk-text' ? 'primary' : ''}`} onClick={() => setActiveTab('bulk-text')}>Bulk Text Importer</button>
           <button type="button" className={`button ${activeTab === 'excel' ? 'primary' : ''}`} onClick={() => setActiveTab('excel')}>Upload Excel/CSV</button>
-          <button type="button" className={`button ${activeTab === 'ai' ? 'primary' : ''}`} onClick={() => setActiveTab('ai')}>AI Generator</button>
         </div>
 
         {activeTab === 'manual' && (
@@ -344,7 +373,6 @@ function CreateExamForm() {
                       <option value="mcq">Multiple Choice</option>
                       <option value="aptitude">Aptitude</option>
                       <option value="coding">Coding</option>
-                      <option value="theoretical">Theoretical (Essay)</option>
                     </select>
                   </div>
                   <div className="field">
@@ -405,8 +433,36 @@ function CreateExamForm() {
                     <p style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.25rem' }}>This rubric guides the AI and human grader during evaluation.</p>
                   </div>
                 ) : (
-                  <div className="field">
-                    <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Coding questions do not use multiple choice options. Test cases can be configured after creation.</p>
+                  <div className="field stack" data-testid="testcase-editor">
+                    <label>Languages</label>
+                    <div style={{ display: 'flex', gap: 16 }}>
+                      {(['javascript', 'python'] as const).map(lang => {
+                        const langs: string[] = q.languages ?? ['javascript', 'python'];
+                        return (
+                          <label key={lang} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <input type="checkbox" checked={langs.includes(lang)} onChange={e => updateQuestion(index, 'languages', e.target.checked ? [...new Set([...langs, lang])] : langs.filter(l => l !== lang))} />
+                            {lang === 'javascript' ? 'JavaScript' : 'Python'}
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <label>Test cases (stdin → expected stdout; hidden tests are only run at submit)</label>
+                    {(q.testCases ?? []).map((tc: any, ti: number) => (
+                      <div key={ti} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto auto', gap: 8, alignItems: 'start' }}>
+                        <textarea rows={2} placeholder="input" value={tc.input} style={{ fontFamily: 'monospace' }}
+                          onChange={e => updateQuestion(index, 'testCases', q.testCases.map((t: any, j: number) => j === ti ? { ...t, input: e.target.value } : t))} />
+                        <textarea rows={2} placeholder="expected output" value={tc.expectedOutput} style={{ fontFamily: 'monospace' }}
+                          onChange={e => updateQuestion(index, 'testCases', q.testCases.map((t: any, j: number) => j === ti ? { ...t, expectedOutput: e.target.value } : t))} />
+                        <label style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: '0.8rem' }}>
+                          <input type="checkbox" checked={!!tc.isHidden} onChange={e => updateQuestion(index, 'testCases', q.testCases.map((t: any, j: number) => j === ti ? { ...t, isHidden: e.target.checked } : t))} /> hidden
+                        </label>
+                        <button type="button" className="button outline" onClick={() => updateQuestion(index, 'testCases', q.testCases.filter((_: any, j: number) => j !== ti))}>✕</button>
+                      </div>
+                    ))}
+                    <button type="button" className="button outline" style={{ alignSelf: 'flex-start' }}
+                      onClick={() => updateQuestion(index, 'testCases', [...(q.testCases ?? []), { input: '', expectedOutput: '', isHidden: (q.testCases ?? []).length >= 2 }])}>
+                      + Add test case
+                    </button>
                   </div>
                 )}
               </div>
@@ -453,41 +509,6 @@ Description: Closures are function scopes.`}
             <div style={{ padding: '24px', border: '2px dashed var(--panel-border)', borderRadius: '8px', textAlign: 'center' }}>
               <input type="file" accept=".xlsx,.xls,.csv" onChange={handleExcelUpload} />
             </div>
-          </div>
-        )}
-
-        {activeTab === 'ai' && (
-          <div className="card stack">
-            <h3>AI Question Bank Generator</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div className="field">
-                <label>Topic / Subject</label>
-                <input type="text" value={aiTopic} onChange={e => setAiTopic(e.target.value)} placeholder="e.g., Python Lists" />
-              </div>
-              <div className="field">
-                <label>Question Type</label>
-                <select value={aiType} onChange={e => setAiType(e.target.value)}>
-                  <option value="mcq">Multiple Choice</option>
-                  <option value="aptitude">Aptitude</option>
-                  <option value="coding">Coding</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Difficulty</label>
-                <select value={aiDifficulty} onChange={e => setAiDifficulty(e.target.value)}>
-                  <option value="easy">Easy</option>
-                  <option value="medium">Medium</option>
-                  <option value="hard">Hard</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Quantity</label>
-                <input type="number" min="1" max="10" value={aiCount} onChange={e => setAiCount(e.target.value)} />
-              </div>
-            </div>
-            <button type="button" onClick={handleGenerateAIQuestions} className="button primary" disabled={loading}>
-              {loading ? 'Generating...' : 'Generate Questions'}
-            </button>
           </div>
         )}
 

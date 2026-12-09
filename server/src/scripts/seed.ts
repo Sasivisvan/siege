@@ -184,6 +184,13 @@ export async function seedDemoData(opts: { log?: boolean } = {}) {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Seed script cannot be run in production.');
   }
+  // The seed wipes users/exams/sessions. Only allow it on an in-memory or local
+  // database unless explicitly overridden.
+  const uri = mongoose.connection.host ?? '';
+  const local = ['localhost', '127.0.0.1', '::1', 'mongo'].includes(uri) || process.env.MONGODB_URI === 'memory';
+  if (!local && process.env.SEED_ALLOW_REMOTE !== 'true') {
+    throw new Error(`Refusing to seed (and wipe) a non-local database (${uri}). Set SEED_ALLOW_REMOTE=true to override.`);
+  }
 
   await Promise.all([
     User.deleteMany({}), Exam.deleteMany({}), Classroom.deleteMany({}),

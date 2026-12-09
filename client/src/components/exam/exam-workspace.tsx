@@ -8,7 +8,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { RiskMeter } from '@/components/proctoring/risk-meter';
 import { useProctoring } from '@/hooks/useProctoring';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, ApiError } from '@/lib/api';
+import { isInSeb } from '@/lib/seb';
+import { clearTelemetryQueue } from '@/lib/telemetry';
+
+type Language = 'javascript' | 'python';
 
 interface Question {
   id: string;
@@ -17,7 +21,18 @@ interface Question {
   description: string;
   options?: string[];
   testCases?: Array<{ input: string; expectedOutput: string }>;
+  hiddenTestCount?: number;
+  languages?: Language[];
+  starterCode?: Partial<Record<Language, string>>;
   points: number;
+}
+
+interface SebStatus {
+  mode: 'off' | 'optional' | 'required';
+  detected: boolean;
+  verified: boolean;
+  method?: string | null;
+  version?: string;
 }
 
 interface ExamData {
@@ -26,145 +41,245 @@ interface ExamData {
   description: string;
   duration: number;
   questions: Question[];
+  startedAt?: string;
+  sebStatus?: SebStatus | null;
   settings: {
     webcamRequired: boolean;
     fullscreenRequired: boolean;
     copyPasteBlocked: boolean;
     tabSwitchLimit: number;
+    showRiskToCandidate?: boolean;
+    seb?: { mode: 'off' | 'optional' | 'required' };
   };
-  attachments?: Array<{ id: string, title: string, fileUrl: string }>;
 }
 
-interface ExamWorkspaceProps {
-  examId: string;
+interface RunResult {
+  passedCount: number;
+  totalCount: number;
+  hiddenTestCount: number;
+  results: Array<{ index: number; passed: boolean; status: string; durationMs: number; input?: string; expectedOutput?: string; actualOutput?: string; stderr?: string }>;
 }
 
-export function ExamWorkspace({ examId }: ExamWorkspaceProps) {
-  const { isAuthenticated } = useAuth();
+type CodeAnswer = { code: string; language: Language };
+type Answer = number | CodeAnswer;
 
-  // Session state
+const LANG_LABEL: Record<Language, string> = { javascript: 'JavaScript (Node)', python: 'Python 3' };
+
+function formatTime(s: number): string {
+  const m = Math.floor(s / 60);
+  return `${m}:${(s % 60).toString().padStart(2, '0')}`;
+}
+
+export function ExamWorkspace({ examId }: { examId: string }) {
+  const { isAuthenticated, isLoading } = useAuth();
+
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [hmacSecret, setHmacSecret] = useState<string | null>(null);
   const [exam, setExam] = useState<ExamData | null>(null);
   const [currentQ, setCurrentQ] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string | number>>({});
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [runResults, setRunResults] = useState<Record<string, RunResult | { error: string }>>({});
+  const [running, setRunning] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'active' | 'submitted' | 'error'>('loading');
+  const [status, setStatus] = useState<'loading' | 'active' | 'submitting' | 'submitted' | 'error' | 'seb'>('loading');
   const [error, setError] = useState('');
+  const [sebInfo, setSebInfo] = useState<{ code: string; launchUrl?: string; configUrl?: string } | null>(null);
+  const [result, setResult] = useState<{ score?: number; maxScore?: number } | null>(null);
+  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
-  // Proctoring
   const proctoring = useProctoring({
     sessionId,
     hmacSecret,
     enabled: status === 'active',
+    webcamRequired: exam?.settings.webcamRequired ?? true,
+    copyPasteBlocked: exam?.settings.copyPasteBlocked ?? true,
+    currentQuestion: currentQ,
   });
 
-  // Use a ref to prevent React 18 Strict Mode from double-firing the effect
-  const hasStarted = useRef(false);
-
-  // --- Start Exam Session ---
+  // --- Not logged in (e.g. first page inside Safe Exam Browser): go to login and come back
   useEffect(() => {
-    if (!isAuthenticated || !examId) return;
-    if (hasStarted.current) return;
+    if (!isLoading && !isAuthenticated) {
+      window.location.href = `/login?next=${encodeURIComponent(`/exam?id=${examId}`)}`;
+    }
+  }, [isLoading, isAuthenticated, examId]);
+
+  // --- Start (or resume) the session ---
+  const hasStarted = useRef(false);
+  useEffect(() => {
+    if (!isAuthenticated || hasStarted.current) return;
     hasStarted.current = true;
-
-    async function startSession() {
+    (async () => {
       try {
-        const res = await apiFetch<{
-          success: boolean;
-          data: {
-            sessionId: string;
-            hmacSecret: string;
-            exam: ExamData;
-          };
-        }>(`/api/exams/${examId}/start`, { method: 'POST' });
-
+        const res = await apiFetch<{ data: { sessionId: string; hmacSecret: string; exam: ExamData } }>(
+          `/api/exams/${examId}/start`,
+          { method: 'POST' }
+        );
+        clearTelemetryQueue(res.data.sessionId);
         setSessionId(res.data.sessionId);
         setHmacSecret(res.data.hmacSecret);
         setExam(res.data.exam);
-        setTimeLeft(res.data.exam.duration * 60); // minutes → seconds
+        const started = res.data.exam.startedAt ? new Date(res.data.exam.startedAt).getTime() : Date.now();
+        const remaining = Math.max(0, Math.round((started + res.data.exam.duration * 60_000 - Date.now()) / 1000));
+        setTimeLeft(remaining);
+        // starter code for coding questions
+        const initial: Record<string, Answer> = {};
+        for (const q of res.data.exam.questions) {
+          if (q.type === 'coding') {
+            const lang = (q.languages?.[0] ?? 'javascript') as Language;
+            initial[q.id] = { language: lang, code: q.starterCode?.[lang] ?? '' };
+          }
+        }
+        setAnswers(initial);
         setStatus('active');
       } catch (err) {
+        if (err instanceof ApiError && (err.code === 'SEB_REQUIRED' || err.code === 'SEB_INVALID')) {
+          setSebInfo({ code: err.code, ...(err.details as { launchUrl?: string; configUrl?: string }) });
+          setStatus('seb');
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Failed to start exam');
         setStatus('error');
       }
-    }
-
-    startSession();
+    })();
   }, [isAuthenticated, examId]);
 
-  // --- Auto-save Answer ---
-  const saveAnswer = useCallback(async (questionId: string, value: string | number) => {
-    if (!sessionId) return;
+  // --- Autosave ---
+  const saveAnswer = useCallback(
+    async (questionId: string, value: Answer) => {
+      if (!sessionId) return;
+      const body: Record<string, unknown> = { sessionId, questionId };
+      if (typeof value === 'number') body.selectedOption = value;
+      else Object.assign(body, value);
+      try {
+        await apiFetch('/api/submissions', { method: 'POST', body: JSON.stringify(body) });
+      } catch (err) {
+        console.error('[ExamWorkspace] autosave failed', err);
+      }
+    },
+    [sessionId]
+  );
 
-    const body: Record<string, unknown> = { sessionId, questionId };
-    if (typeof value === 'string') {
-      body.code = value;
-    } else {
-      body.selectedOption = value;
-    }
+  const setAnswer = useCallback(
+    (questionId: string, value: Answer, debounceMs = 0) => {
+      setAnswers((prev) => ({ ...prev, [questionId]: value }));
+      clearTimeout(saveTimers.current[questionId]);
+      saveTimers.current[questionId] = setTimeout(() => saveAnswer(questionId, value), debounceMs);
+    },
+    [saveAnswer]
+  );
 
-    try {
-      await apiFetch('/api/submissions', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      console.error('[ExamWorkspace] Auto-save failed:', err);
-    }
-  }, [sessionId]);
+  // --- Run code against visible tests ---
+  const runCode = useCallback(
+    async (q: Question) => {
+      const ans = answers[q.id] as CodeAnswer | undefined;
+      if (!sessionId || !ans?.code.trim()) return;
+      setRunning(true);
+      try {
+        const res = await apiFetch<{ data: RunResult }>('/api/submissions/run', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId, questionId: q.id, language: ans.language, code: ans.code }),
+        });
+        setRunResults((prev) => ({ ...prev, [q.id]: res.data }));
+        saveAnswer(q.id, ans);
+      } catch (err) {
+        setRunResults((prev) => ({ ...prev, [q.id]: { error: err instanceof Error ? err.message : 'Run failed' } }));
+      } finally {
+        setRunning(false);
+      }
+    },
+    [answers, sessionId, saveAnswer]
+  );
 
-  // --- Submit Exam ---
-  const handleSubmit = useCallback(async () => {
-    if (!sessionId || !exam) return;
+  // --- Submit ---
+  const handleSubmit = useCallback(
+    async (auto = false) => {
+      if (!sessionId || !exam) return;
+      if (!auto && !window.confirm('Submit the exam? You cannot change answers afterwards.')) return;
+      setStatus('submitting');
+      try {
+        // save everything that is still pending, then flush proctoring events
+        await Promise.all(Object.entries(answers).map(([qid, v]) => saveAnswer(qid, v)));
+        await proctoring.finish();
+        const res = await apiFetch<{ data: { session: { score?: number; maxScore?: number } } }>(
+          `/api/exams/${exam.id}/submit`,
+          { method: 'POST', body: JSON.stringify({ sessionId }) }
+        );
+        setResult(res.data.session);
+        setStatus('submitted');
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Submit failed');
+        setStatus('active');
+      }
+    },
+    [sessionId, exam, answers, saveAnswer, proctoring]
+  );
 
-    try {
-      await apiFetch(`/api/exams/${exam.id}/submit`, {
-        method: 'POST',
-        body: JSON.stringify({ sessionId }),
-      });
-      setStatus('submitted');
-    } catch (err) {
-      console.error('[ExamWorkspace] Submit failed:', err);
-    }
-  }, [sessionId, exam]);
-
-  // --- Countdown Timer ---
+  // --- Countdown ---
   useEffect(() => {
     if (status !== 'active' || timeLeft === null) return;
-
     if (timeLeft <= 0) {
-      handleSubmit();
+      handleSubmit(true);
       return;
     }
-
-    const timer = setTimeout(() => setTimeLeft((t) => (t !== null ? t - 1 : null)), 1000);
-    return () => clearTimeout(timer);
+    const t = setTimeout(() => setTimeLeft((s) => (s !== null ? s - 1 : null)), 1000);
+    return () => clearTimeout(t);
   }, [status, timeLeft, handleSubmit]);
-
-  // --- Format Timer ---
-  function formatTime(s: number): string {
-    const m = Math.floor(s / 60);
-    const sec = s % 60;
-    return `${m}:${sec.toString().padStart(2, '0')}`;
-  }
 
   // --- Render ---
 
-  if (status === 'loading') {
-    return <section className="card"><h2>Loading exam...</h2></section>;
+  if (status === 'loading') return <section className="card"><h2>Loading exam...</h2></section>;
+
+  if (status === 'seb' && sebInfo) {
+    return (
+      <section className="card stack" style={{ maxWidth: 640, margin: '40px auto', textAlign: 'center' }} data-testid="seb-required">
+        <h2>🔒 Safe Exam Browser required</h2>
+        <p>
+          {sebInfo.code === 'SEB_INVALID'
+            ? 'Safe Exam Browser is running, but its configuration does not match this exam. Quit SEB and start again from the link below.'
+            : 'This exam can only be taken inside Safe Exam Browser, which locks your computer to the exam for its duration.'}
+        </p>
+        {sebInfo.launchUrl && (
+          <a className="button primary" href={sebInfo.launchUrl} style={{ alignSelf: 'center' }}>
+            Launch in Safe Exam Browser
+          </a>
+        )}
+        {sebInfo.configUrl && (
+          <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
+            Nothing happens? Install Safe Exam Browser from safeexambrowser.org, then{' '}
+            <a href={sebInfo.configUrl}>download the exam configuration (.seb)</a> and open it.
+          </p>
+        )}
+      </section>
+    );
   }
 
   if (status === 'error') {
-    return <section className="card"><h2>Error</h2><p>{error}</p></section>;
+    return (
+      <section className="card stack">
+        <h2>Could not open the exam</h2>
+        <p>{error}</p>
+        <a href="/dashboard" className="button">Back to dashboard</a>
+      </section>
+    );
   }
 
   if (status === 'submitted') {
+    const inSeb = isInSeb();
     return (
-      <section className="card stack">
+      <section className="card stack" style={{ maxWidth: 640, margin: '40px auto' }} data-testid="exam-submitted">
         <h2>Exam submitted ✅</h2>
-        <p>Your answers have been recorded and plagiarism analysis is running in the background.</p>
-        <a href="/dashboard" className="button primary">Go to dashboard</a>
+        {result?.maxScore ? (
+          <p>
+            Auto-graded score: <strong>{result.score} / {result.maxScore}</strong> (coding answers were run against hidden tests).
+          </p>
+        ) : null}
+        <p>Your answers and proctoring report were sent to the reviewer.</p>
+        {inSeb ? (
+          <a href="/exam/finished" className="button primary">Quit Safe Exam Browser</a>
+        ) : (
+          <a href="/dashboard" className="button primary">Go to dashboard</a>
+        )}
       </section>
     );
   }
@@ -173,185 +288,145 @@ export function ExamWorkspace({ examId }: ExamWorkspaceProps) {
 
   if (proctoring.isLocked) {
     return (
-      <section className="card stack" style={{ textAlign: 'center', color: '#ffffff', marginTop: 40, border: '1px solid #ffffff' }}>
-        <h2>🔒 Session Locked</h2>
-        <p>Your session has been locked due to suspicious activity (e.g. disconnected heartbeat or leaving the page).</p>
-        <p>Please contact your instructor.</p>
-        <a href="/dashboard" className="button">Return to Dashboard</a>
+      <section className="card stack" style={{ textAlign: 'center', marginTop: 40 }}>
+        <h2>🔒 Session locked</h2>
+        <p>Your session was locked by the proctor or because the connection was lost. Contact your instructor.</p>
+        <a href="/dashboard" className="button">Return to dashboard</a>
       </section>
     );
   }
 
-  if (exam.settings.fullscreenRequired && !proctoring.isFullscreen) {
+  // Inside SEB the window is already a locked kiosk; elsewhere require fullscreen
+  if (exam.settings.fullscreenRequired && !proctoring.isFullscreen && !isInSeb()) {
     return (
       <section className="card stack" style={{ textAlign: 'center', marginTop: 40 }}>
-        <h2>⚠️ Fullscreen Required</h2>
-        <p>This exam requires you to be in fullscreen mode. Exiting fullscreen will pause your exam.</p>
-        <button 
-          className="button primary" 
+        <h2>Fullscreen required</h2>
+        <p>This exam runs in fullscreen. Leaving fullscreen is recorded in your proctoring report.</p>
+        <button
+          className="button primary"
+          data-testid="enter-fullscreen"
           onClick={() => document.documentElement.requestFullscreen?.().catch(console.error)}
           style={{ alignSelf: 'center' }}
         >
-          Enter Fullscreen to Continue
+          Enter fullscreen and start
         </button>
       </section>
     );
   }
 
   const question = exam.questions[currentQ];
-  const questionId = question.id;
+  const seb = exam.sebStatus;
+  const sebMode = exam.settings.seb?.mode ?? 'off';
 
   return (
-    <section className="workspace">
+    <section className="workspace" data-testid="exam-workspace">
       {proctoring.tabSwitchCount > 0 && (
-        <div style={{ background: 'var(--warning, #ffcc00)', color: '#000', padding: '12px 16px', borderRadius: 8, marginBottom: 16, fontWeight: 'bold' }}>
-          ⚠️ Warning: You have switched tabs {proctoring.tabSwitchCount} time(s). Continuing to leave the exam window will result in your session being locked.
+        <div className="error-banner" style={{ marginBottom: 16 }}>
+          You left the exam window {proctoring.tabSwitchCount} time(s). Each switch is recorded in your proctoring report.
         </div>
       )}
+      {error && <div className="error-banner" style={{ marginBottom: 16 }}>{error}</div>}
 
-      {/* Timer Bar */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h3>{exam.title}</h3>
-        <span style={{
-          fontFamily: 'monospace',
-          fontSize: '1.2rem',
-          color: timeLeft !== null && timeLeft < 300 ? '#ffffff' : 'var(--muted)',
-          fontWeight: timeLeft !== null && timeLeft < 300 ? 'bold' : 'normal',
-        }}>
-          ⏱ {timeLeft !== null ? formatTime(timeLeft) : '--:--'}
-        </span>
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h3 style={{ margin: 0 }}>{exam.title}</h3>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {sebMode !== 'off' && (
+            <span className={`badge ${seb?.verified ? 'success' : 'warning'}`} data-testid="seb-badge">
+              {seb?.verified ? `SEB verified${seb.version ? ` (${seb.version})` : ''}` : 'Not in Safe Exam Browser'}
+            </span>
+          )}
+          <span style={{ fontFamily: 'monospace', fontSize: '1.2rem', fontWeight: timeLeft !== null && timeLeft < 300 ? 700 : 400 }}>
+            ⏱ {timeLeft !== null ? formatTime(timeLeft) : '--:--'}
+          </span>
+        </div>
       </div>
 
       <div className="workspace-grid">
-        {/* Question Panel */}
         <article className="card stack">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2>Question {currentQ + 1} of {exam.questions.length}</h2>
+            <h2 style={{ margin: 0 }}>
+              {currentQ + 1}. {question.title}
+            </h2>
             <span style={{ color: 'var(--muted)' }}>{question.points} pts</span>
           </div>
-
-          <p>{question.description}</p>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{question.description}</p>
 
           {question.type === 'coding' && (
-            <textarea
-              rows={16}
-              value={(answers[questionId] as string) ?? ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                setAnswers((prev) => ({ ...prev, [questionId]: val }));
-              }}
-              onBlur={() => saveAnswer(questionId, answers[questionId] ?? '')}
-              placeholder="Write your code solution here..."
-              style={{ fontFamily: 'monospace', fontSize: '0.9rem', width: '100%', padding: '12px', borderRadius: 'var(--radius-sm)', background: '#1a1d21', color: 'var(--text)', border: '1px solid var(--panel-border)' }}
+            <CodingPanel
+              question={question}
+              answer={answers[question.id] as CodeAnswer | undefined}
+              onChange={(v) => setAnswer(question.id, v, 1500)}
+              onRun={() => runCode(question)}
+              running={running}
+              result={runResults[question.id]}
             />
-          )}
-
-          {question.type === 'theoretical' && (
-            <div className="stack">
-              <textarea
-                rows={12}
-                value={(answers[questionId] as string) ?? ''}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setAnswers((prev) => ({ ...prev, [questionId]: val }));
-                }}
-                onBlur={() => saveAnswer(questionId, answers[questionId] ?? '')}
-                placeholder="Write your essay answer here. Formatting will be preserved."
-                style={{ fontSize: '0.95rem', lineHeight: 1.6, width: '100%', padding: '16px', borderRadius: 'var(--radius-sm)', background: '#1a1d21', color: 'var(--text)', border: '1px solid var(--panel-border)' }}
-              />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--muted)' }}>
-                <span>Autosaved</span>
-                <span>{((answers[questionId] as string) || '').split(/\s+/).filter(Boolean).length} words</span>
-              </div>
-            </div>
           )}
 
           {(question.type === 'mcq' || question.type === 'aptitude') && question.options && (
             <div className="stack">
               {question.options.map((opt, i) => (
-                <label key={i} className="option-label" style={{
-                  display: 'flex', gap: 12, alignItems: 'center', padding: '12px 16px',
-                  borderRadius: 12, cursor: 'pointer',
-                  background: answers[questionId] === i ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
-                  border: `1px solid ${answers[questionId] === i ? 'var(--text)' : 'var(--panel-border)'}`,
-                }}>
-                  <input
-                    type="radio"
-                    name={`q-${questionId}`}
-                    checked={answers[questionId] === i}
-                    onChange={() => {
-                      setAnswers((prev) => ({ ...prev, [questionId]: i }));
-                      saveAnswer(questionId, i);
-                    }}
-                  />
+                <label
+                  key={i}
+                  className="option-label"
+                  style={{
+                    display: 'flex', gap: 12, alignItems: 'center', padding: '12px 16px', borderRadius: 12, cursor: 'pointer',
+                    background: answers[question.id] === i ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                    border: `1px solid ${answers[question.id] === i ? 'var(--text)' : 'var(--panel-border)'}`,
+                  }}
+                >
+                  <input type="radio" name={`q-${question.id}`} checked={answers[question.id] === i} onChange={() => setAnswer(question.id, i)} />
                   <span>{opt}</span>
                 </label>
               ))}
             </div>
           )}
 
-          {/* Navigation */}
           <div className="actions">
-            <button
-              className="button"
-              disabled={currentQ === 0}
-              onClick={() => setCurrentQ((c) => c - 1)}
-            >
+            <button className="button" disabled={currentQ === 0} onClick={() => setCurrentQ((c) => c - 1)}>
               ← Previous
             </button>
-
             {currentQ < exam.questions.length - 1 ? (
-              <button
-                className="button primary"
-                onClick={() => setCurrentQ((c) => c + 1)}
-              >
+              <button className="button primary" onClick={() => setCurrentQ((c) => c + 1)}>
                 Next →
               </button>
             ) : (
-              <button
-                className="button primary"
-                onClick={handleSubmit}
-              >
-                Submit Exam
+              <button className="button primary" data-testid="submit-exam" disabled={status === 'submitting'} onClick={() => handleSubmit(false)}>
+                {status === 'submitting' ? 'Submitting...' : 'Submit exam'}
               </button>
             )}
           </div>
         </article>
 
-        {/* Sidebar */}
         <div className="stack">
-          <RiskMeter score={proctoring.riskScore} />
+          {exam.settings.showRiskToCandidate && <RiskMeter score={proctoring.riskScore} />}
 
-          <article className="card">
-            <h3>Session Monitor</h3>
+          <article className="card" data-testid="proctor-panel">
+            <h3>Proctoring</h3>
             <div style={{ marginBottom: 12, borderRadius: 8, overflow: 'hidden', background: '#000', width: '100%', aspectRatio: '4/3', position: 'relative' }}>
               {!proctoring.webcamReady && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
-                  ⏳ Loading camera...
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', padding: 12, textAlign: 'center', fontSize: '0.85rem' }}>
+                  {proctoring.cameraError ? `Camera unavailable: ${proctoring.cameraError}` : 'Starting camera...'}
                 </div>
               )}
-              <video 
-                ref={proctoring.videoRef} 
-                autoPlay 
-                playsInline 
-                muted 
-                style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} 
-              />
-              <canvas 
-                ref={proctoring.canvasRef}
-                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-              />
+              <video ref={proctoring.videoRef} autoPlay playsInline muted style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }} />
+              <canvas ref={proctoring.canvasRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
             </div>
-            <p>Fullscreen: {proctoring.isFullscreen ? '✅ active' : '⚠️ inactive'}</p>
-            <p>Tab switches: {proctoring.tabSwitchCount}</p>
-            <p>👥 Faces detected: <strong style={{ color: proctoring.facesCount === 1 ? '#00ff66' : '#ff3333' }}>{proctoring.facesCount}</strong></p>
-            <p>📱 Phones detected: <strong style={{ color: proctoring.phonesCount > 0 ? '#ff3333' : 'var(--muted)' }}>{proctoring.phonesCount}</strong></p>
-            {proctoring.isLocked && (
-              <p style={{ color: '#ffffff', fontWeight: 'bold', marginTop: 8 }}>🔒 Session locked by proctor</p>
-            )}
+            <p style={{ margin: '4px 0' }}>
+              Faces: <strong data-testid="faces-count" style={{ color: proctoring.facesCount === 1 ? '#4ade80' : '#ff6b6b' }}>{proctoring.facesCount}</strong>
+              {' · '}Phones: <strong style={{ color: proctoring.phonesCount ? '#ff6b6b' : 'inherit' }}>{proctoring.phonesCount}</strong>
+              {' · '}Head: {proctoring.headAway ? 'turned away' : 'on screen'}
+            </p>
+            <p style={{ margin: '4px 0', fontSize: '0.85rem', color: 'var(--muted)' }}>
+              {proctoring.modelsReady ? 'AI models loaded (on-device)' : 'Loading AI models...'}
+              {proctoring.perf && proctoring.perf.frames > 0 && (
+                <> · {proctoring.perf.totalP50} ms/frame p50 ({proctoring.perf.backend})</>
+              )}
+            </p>
+            <p style={{ margin: '4px 0', fontSize: '0.85rem', color: 'var(--muted)' }}>
+              Fullscreen: {proctoring.isFullscreen ? 'on' : 'off'} · Tab switches: {proctoring.tabSwitchCount}
+            </p>
           </article>
 
-          {/* Question Navigator */}
           <article className="card">
             <h3>Questions</h3>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
@@ -360,11 +435,9 @@ export function ExamWorkspace({ examId }: ExamWorkspaceProps) {
                   key={q.id}
                   onClick={() => setCurrentQ(i)}
                   style={{
-                    width: 40, height: 40, borderRadius: 8, border: 'none', cursor: 'pointer',
-                    fontSize: '0.9rem', fontWeight: 600,
+                    width: 40, height: 40, borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600,
                     background: i === currentQ ? 'var(--accent)' : answers[q.id] !== undefined ? 'var(--accent-glow)' : 'rgba(255, 255, 255, 0.05)',
                     color: i === currentQ ? '#000000' : 'var(--text)',
-                    transition: 'background 0.2s',
                   }}
                 >
                   {i + 1}
@@ -372,33 +445,96 @@ export function ExamWorkspace({ examId }: ExamWorkspaceProps) {
               ))}
             </div>
           </article>
-
-          {/* Reference Materials */}
-          {exam.attachments && exam.attachments.length > 0 && (
-            <article className="card stack">
-              <h3>Reference Materials</h3>
-              <p style={{ fontSize: '0.85rem', color: 'var(--muted)', margin: 0 }}>Documents provided by the instructor for this exam.</p>
-              <div className="stack" style={{ gap: '8px', marginTop: '8px' }}>
-                {exam.attachments.map(att => (
-                  <a 
-                    key={att.id} 
-                    href={`/api/documents/${att.id}`} 
-                    target="_blank" 
-                    rel="noreferrer"
-                    style={{
-                      display: 'block', padding: '12px', background: 'var(--bg-core)', borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--panel-border)', textDecoration: 'none', color: 'var(--accent)', fontWeight: 600,
-                      fontSize: '0.9rem'
-                    }}
-                  >
-                    📄 {att.title}
-                  </a>
-                ))}
-              </div>
-            </article>
-          )}
         </div>
       </div>
     </section>
+  );
+}
+
+function CodingPanel({
+  question,
+  answer,
+  onChange,
+  onRun,
+  running,
+  result,
+}: {
+  question: Question;
+  answer?: CodeAnswer;
+  onChange: (v: CodeAnswer) => void;
+  onRun: () => void;
+  running: boolean;
+  result?: RunResult | { error: string };
+}) {
+  const languages = (question.languages?.length ? question.languages : ['javascript', 'python']) as Language[];
+  const lang = answer?.language ?? languages[0];
+  const code = answer?.code ?? '';
+
+  return (
+    <div className="stack" data-testid="coding-panel">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <select
+          value={lang}
+          data-testid="language-select"
+          onChange={(e) => {
+            const next = e.target.value as Language;
+            const starter = question.starterCode?.[next] ?? '';
+            const keep = code.trim() && code !== (question.starterCode?.[lang] ?? '');
+            onChange({ language: next, code: keep ? code : starter });
+          }}
+        >
+          {languages.map((l) => (
+            <option key={l} value={l}>{LANG_LABEL[l]}</option>
+          ))}
+        </select>
+        <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Reads stdin, prints to stdout</span>
+      </div>
+      <textarea
+        rows={16}
+        spellCheck={false}
+        data-testid="code-editor"
+        value={code}
+        onChange={(e) => onChange({ language: lang, code: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const { selectionStart: s, selectionEnd: end } = el;
+            const next = code.slice(0, s) + '    ' + code.slice(end);
+            onChange({ language: lang, code: next });
+            requestAnimationFrame(() => el.setSelectionRange(s + 4, s + 4));
+          }
+        }}
+        placeholder="Write your solution here..."
+        style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '0.9rem', width: '100%', padding: 12, borderRadius: 'var(--radius-sm)', background: '#111315', color: 'var(--text)', border: '1px solid var(--panel-border)' }}
+      />
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <button className="button" data-testid="run-code" onClick={onRun} disabled={running || !code.trim()}>
+          {running ? 'Running...' : '▶ Run sample tests'}
+        </button>
+        <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+          {question.testCases?.length ?? 0} sample test(s) · {question.hiddenTestCount ?? 0} hidden test(s) graded on submit
+        </span>
+      </div>
+      {result && 'error' in result && <div className="error-banner">{result.error}</div>}
+      {result && !('error' in result) && (
+        <div className="card" style={{ background: 'var(--bg-core)' }} data-testid="run-results">
+          <strong>
+            {result.passedCount}/{result.totalCount} sample tests passed
+          </strong>
+          {result.results.map((r) => (
+            <div key={r.index} style={{ fontFamily: 'monospace', fontSize: '0.8rem', marginTop: 8 }}>
+              <span style={{ color: r.passed ? '#4ade80' : '#ff6b6b' }}>{r.passed ? '✓' : '✗'}</span> test {r.index + 1} ·{' '}
+              {r.status} · {r.durationMs} ms
+              {!r.passed && (
+                <pre style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0 0', color: 'var(--muted)' }}>
+                  {`input:    ${r.input}\nexpected: ${r.expectedOutput}\ngot:      ${r.actualOutput}${r.stderr ? `\nstderr:   ${r.stderr}` : ''}`}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

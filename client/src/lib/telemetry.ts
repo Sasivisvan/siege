@@ -59,7 +59,7 @@ export function enqueueTelemetry(event: TelemetryEvent) {
 export async function flushTelemetry(
   sessionId: string,
   hmacSecret: string
-): Promise<{ received: number; sessionRisk: number } | null> {
+): Promise<{ received: number; sessionRisk: number; level?: string } | null> {
   const events = getQueue();
 
   if (events.length === 0) {
@@ -76,7 +76,7 @@ export async function flushTelemetry(
   try {
     const res = await apiFetch<{
       success: boolean;
-      data: { received: number; sessionRisk: number };
+      data: { received: number; sessionRisk: number; level?: string };
     }>('/api/telemetry', {
       method: 'POST',
       body: bodyStr,
@@ -113,4 +113,17 @@ export async function sendHeartbeat(sessionId: string): Promise<{
   });
 
   return res.data;
+}
+
+/**
+ * Drop queued events that belong to a different session (the queue lives in
+ * localStorage and survives reloads, which is what we want within a session).
+ */
+export function clearTelemetryQueue(sessionId: string) {
+  if (typeof window === 'undefined') return;
+  const owner = localStorage.getItem(QUEUE_KEY + ':session');
+  if (owner !== sessionId) {
+    saveQueue([]);
+    localStorage.setItem(QUEUE_KEY + ':session', sessionId);
+  }
 }

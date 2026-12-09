@@ -89,6 +89,7 @@ export default function ExamResultsPage() {
       eyebrow="Exam Results"
       title={exam.title}
       description={`Overview and analytics for ${exam.title}`}
+      primaryCta={{ label: 'Review sessions', href: `/dashboard/review?examId=${id}` }}
     >
       <div style={{ marginBottom: 24 }}>
         <button onClick={() => router.back()} className="button outline" style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem' }}>

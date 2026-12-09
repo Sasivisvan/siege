@@ -104,11 +104,11 @@ export function generateSession(profile: ProfileName, rng: Rng, start = Date.now
       // Detector loses the face intermittently in a dim room
       baseline([0, 2], 0.15);
       episodes(rng, ev, start, ms, 'FACE_MISSING', rng.int(1, 3), 5, 10, { reason: 'low_light' });
-      if (rng.chance(0.1)) counts(rng, ev, start, ms, 'PHONE_DETECTED', 1, () => ({ confidence: rng.range(0.5, 0.6) })); // false positive
+      if (rng.chance(0.1)) counts(rng, ev, start, ms, 'PHONE_DETECTED', 1, () => ({ confidence: +rng.range(0.5, 0.6).toFixed(2) })); // false positive
       break;
     case 'phone_user':
       baseline([1, 3], 0.2);
-      counts(rng, ev, start, ms, 'PHONE_DETECTED', rng.int(1, 3), () => ({ confidence: rng.range(0.55, 0.9) }));
+      counts(rng, ev, start, ms, 'PHONE_DETECTED', rng.int(1, 3), () => ({ confidence: +rng.range(0.55, 0.9).toFixed(2) }));
       episodes(rng, ev, start, ms, 'HEAD_AWAY', rng.int(4, 9), 5, 15, { direction: 'down' });
       break;
     case 'helper_in_room':

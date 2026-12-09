@@ -1,21 +1,22 @@
+import { RISK_BANDS } from '@ai/risk-engine/weights';
+import { riskLevel } from '@ai/risk-engine/scorer';
+
 type RiskMeterProps = {
   score: number;
 };
 
+// Same bands as the server's risk engine (ai/risk-engine/weights.ts)
 function getRiskColor(score: number): string {
-  if (score >= 90) return '#ffffff';
-  if (score >= 75) return '#d4d4d4';
-  if (score >= 50) return '#a3a3a3';
-  if (score >= 25) return '#737373';
-  return '#525252';
+  if (score >= RISK_BANDS.CRITICAL) return '#ff4d4d';
+  if (score >= RISK_BANDS.HIGH) return '#ff9f43';
+  if (score >= RISK_BANDS.MEDIUM) return '#ffd166';
+  if (score >= RISK_BANDS.LOW) return '#a3a3a3';
+  return '#4ade80';
 }
 
 function getRiskLabel(score: number): string {
-  if (score >= 90) return 'Critical';
-  if (score >= 75) return 'High';
-  if (score >= 50) return 'Medium';
-  if (score >= 25) return 'Low';
-  return 'Clean';
+  const level = riskLevel(score);
+  return level.charAt(0).toUpperCase() + level.slice(1);
 }
 
 export function RiskMeter({ score }: RiskMeterProps) {
@@ -27,7 +28,7 @@ export function RiskMeter({ score }: RiskMeterProps) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h3>Risk score</h3>
         <span style={{ color, fontWeight: 700, fontSize: '1.1rem' }}>
-          {score}% — {label}
+          {score}% · {label}
         </span>
       </div>
       <div className="meter-track">

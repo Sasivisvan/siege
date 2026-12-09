@@ -22,13 +22,16 @@ export function AuthPanel({ mode }: AuthPanelProps) {
     setIsSubmitting(true);
 
     try {
+      // Return to ?next= (used by the Safe Exam Browser start URL); only
+      // same-origin relative paths are accepted.
+      const next = new URLSearchParams(window.location.search).get("next");
+      const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
       if (mode === "login") {
         await login(email, password);
-        window.location.href = "/dashboard";
       } else {
         await register(email, password, name, role);
-        window.location.href = "/dashboard";
       }
+      window.location.href = target;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {

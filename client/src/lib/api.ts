@@ -2,13 +2,28 @@
 // SIEGE Client — API Client
 // ============================================
 // Centralized fetch wrapper with auth headers.
+// Calls go to same-origin /api/* (proxied to the server by
+// next.config.mjs) unless NEXT_PUBLIC_API_URL is set.
 // ============================================
+
+import { sebHeaders } from '@/lib/seb';
 
 const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? '';
 
-/**
- * Get the stored auth token from localStorage.
- */
+/** Error carrying the server's machine-readable code (e.g. SEB_REQUIRED). */
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: Record<string, unknown>;
+
+  constructor(message: string, status: number, code?: string, details?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
   return localStorage.getItem('siege_token');
@@ -16,33 +31,29 @@ function getToken(): string | null {
 
 /**
  * Authenticated fetch wrapper.
- * Automatically attaches `Authorization: Bearer <token>` and `Content-Type: application/json`.
+ * Attaches `Authorization: Bearer <token>`, JSON content type and, inside
+ * Safe Exam Browser, the SEB JavaScript-API keys.
  *
- * @throws Error if response is not ok
+ * @throws ApiError if the response is not ok
  */
-export async function apiFetch<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     'content-type': 'application/json',
-    ...(init.headers as Record<string, string> ?? {}),
+    ...(await sebHeaders()),
+    ...((init.headers as Record<string, string>) ?? {}),
   };
 
   if (token) {
     headers['authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...init,
-    headers,
-  });
+  const response = await fetch(`${baseUrl}${path}`, { ...init, headers });
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const message = body?.error?.message || `Request failed with ${response.status}`;
-    throw new Error(message);
+    const message = body?.error?.message || body?.errors?.[0]?.msg || `Request failed with ${response.status}`;
+    throw new ApiError(message, response.status, body?.error?.code, body?.error?.details);
   }
 
   return response.json() as Promise<T>;

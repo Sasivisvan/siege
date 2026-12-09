@@ -80,3 +80,13 @@ venv/
 # Global Skills Cache
 # ========================
 antigravity_global_skills/
+# ========================
+# Generated test assets / reports
+# ========================
+client/public/bench-assets/
+e2e/.assets/
+e2e/test-results/
+test-results/
+playwright-report/
+uploads/
+.claude/

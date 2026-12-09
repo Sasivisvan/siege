@@ -1,8 +1,21 @@
 // ============================================
 // SIEGE Client — Proctoring Hook
 // ============================================
-// Monitors browser events (tab switch, fullscreen,
-// copy-paste, webcam) and feeds telemetry queue.
+// In-browser AI proctoring + behavioural telemetry.
+//
+// Vision (runs locally; no video leaves the browser):
+//   face-api.js SSD MobileNet v1 + 68-point landmarks
+//   -> face count, head pose vs. a per-candidate baseline
+//   COCO-SSD (lite MobileNet v2) -> "cell phone" boxes
+//   Frames feed a debounced EpisodeTracker (ai/client-vision),
+//   so events are reported once per episode with a duration.
+//
+// Browser/behaviour: tab switches, fullscreen exits,
+// copy/paste/cut, context menu, devtools/print/save shortcuts,
+// window shrinking, extended displays, keystroke rhythm.
+//
+// Events are queued, HMAC-signed and flushed every 10 s; the
+// server computes the authoritative risk score.
 // ============================================
 
 "use client";
@@ -10,484 +23,445 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { enqueueTelemetry, flushTelemetry, sendHeartbeat } from '@/lib/telemetry';
 import { useKeystrokeAnalytics } from '@/hooks/useKeystrokeAnalytics';
+import { EpisodeTracker } from '@ai/client-vision/episodes';
+import { estimateHeadPose, HeadPoseBaseline } from '@ai/client-vision/headPose';
 import fpPromise from '@fingerprintjs/fingerprintjs';
 
+const TELEMETRY_FLUSH_INTERVAL = 10_000;
+const HEARTBEAT_INTERVAL = 20_000;
+const FRAME_INTERVAL = 1_000; // analyse ~1 frame per second
+const PERF_SAMPLE_INTERVAL = 60_000;
+const CANVAS_W = 320;
+const CANVAS_H = 240;
 
-const TELEMETRY_FLUSH_INTERVAL = 10_000;  // 10 seconds
-const HEARTBEAT_INTERVAL = 30_000;         // 30 seconds
-
-// We can load models once globally so hot-reloads don't crash
-let modelsLoaded = false;
+/* eslint-disable @typescript-eslint/no-explicit-any */
+let modelsPromise: Promise<void> | null = null;
 let faceapi: any = null;
 let cocoSsdModel: any = null;
+let tfBackend = 'unknown';
 
-async function loadModels() {
-  if (modelsLoaded) return;
-  try {
-    faceapi = await import('@vladmandic/face-api');
-    const cocoSsd = await import('@tensorflow-models/coco-ssd');
-    const tf = await import('@tensorflow/tfjs');
-    
-    const MODEL_URL = '/models';
-    await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
-    await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-    
-    await tf.ready();
-    cocoSsdModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
-    
-    modelsLoaded = true;
-    console.log('[Proctoring] AI Models loaded successfully.');
-  } catch (err) {
-    console.error('[Proctoring] Failed to load AI models:', err);
+/** Load vision models once per page (shared across hook instances). */
+export function loadModels(): Promise<void> {
+  if (!modelsPromise) {
+    modelsPromise = (async () => {
+      faceapi = await import('@vladmandic/face-api');
+      const tf = faceapi.tf;
+      await tf.ready();
+      tfBackend = tf.getBackend?.() ?? 'unknown';
+      await faceapi.nets.ssdMobilenetv1.loadFromUri('/models');
+      await faceapi.nets.faceLandmark68Net.loadFromUri('/models');
+      const cocoSsd = await import('@tensorflow-models/coco-ssd');
+      cocoSsdModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    })().catch((err) => {
+      modelsPromise = null;
+      throw err;
+    });
   }
+  return modelsPromise;
+}
+
+export interface FrameTiming {
+  faceMs: number;
+  phoneMs: number;
+  totalMs: number;
+}
+
+export interface PerfStats {
+  frames: number;
+  backend: string;
+  faceP50: number;
+  faceP95: number;
+  phoneP50: number;
+  totalP50: number;
+  totalP95: number;
+}
+
+/** Run both detectors on one frame and time them. Exported for the benchmark page. */
+export async function analyseFrame(input: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement) {
+  const t0 = performance.now();
+  const faces = await faceapi
+    .detectAllFaces(input, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }))
+    .withFaceLandmarks();
+  const t1 = performance.now();
+  const predictions = cocoSsdModel ? await cocoSsdModel.detect(input, 5, 0.3) : [];
+  const t2 = performance.now();
+  const phones = predictions.filter((p: any) => p.class === 'cell phone');
+  return {
+    faces,
+    phones,
+    timing: { faceMs: t1 - t0, phoneMs: t2 - t1, totalMs: t2 - t0 } as FrameTiming,
+  };
+}
+
+export function getBackend() {
+  return tfBackend;
+}
+
+const percentile = (xs: number[], q: number) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  return Math.round(s[Math.min(s.length - 1, Math.floor(q * s.length))] * 10) / 10;
+};
+
+export function summariseTimings(timings: FrameTiming[]): PerfStats {
+  return {
+    frames: timings.length,
+    backend: tfBackend,
+    faceP50: percentile(timings.map((t) => t.faceMs), 0.5),
+    faceP95: percentile(timings.map((t) => t.faceMs), 0.95),
+    phoneP50: percentile(timings.map((t) => t.phoneMs), 0.5),
+    totalP50: percentile(timings.map((t) => t.totalMs), 0.5),
+    totalP95: percentile(timings.map((t) => t.totalMs), 0.95),
+  };
 }
 
 interface ProctoringState {
   webcamReady: boolean;
+  cameraError: string | null;
+  modelsReady: boolean;
   riskScore: number;
+  riskLevel: string;
   isFullscreen: boolean;
   isLocked: boolean;
   tabSwitchCount: number;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
-  debugInfo: string;
-  logs: string[];
   facesCount: number;
   phonesCount: number;
+  headAway: boolean;
+  perf: PerfStats | null;
+  eventsQueued: number;
+  /** Flush pending episodes + telemetry now (call before submitting). */
+  finish: () => Promise<void>;
 }
 
 interface UseProctoringOptions {
   sessionId: string | null;
   hmacSecret: string | null;
   enabled: boolean;
+  webcamRequired?: boolean;
+  copyPasteBlocked?: boolean;
+  currentQuestion?: number;
 }
 
-/**
- * Proctoring hook that monitors browser signals and sends telemetry.
- */
-export function useProctoring({ sessionId, hmacSecret, enabled }: UseProctoringOptions): ProctoringState {
+export function useProctoring({
+  sessionId,
+  hmacSecret,
+  enabled,
+  webcamRequired = true,
+  copyPasteBlocked = true,
+  currentQuestion,
+}: UseProctoringOptions): ProctoringState {
   const [webcamReady, setWebcamReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [modelsReady, setModelsReady] = useState(false);
   const [riskScore, setRiskScore] = useState(0);
+  const [riskLevel, setRiskLevel] = useState('clean');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
-  const [debugInfo, setDebugInfo] = useState('Initializing proctoring...');
-  const [logs, setLogs] = useState<string[]>([]);
   const [facesCount, setFacesCount] = useState(0);
   const [phonesCount, setPhonesCount] = useState(0);
-
-  const addLog = useCallback((msg: string) => {
-    console.log(`[Proctoring] ${msg}`);
-    setLogs((prev) => [...prev, `${new Date().toLocaleTimeString()}: ${msg}`].slice(-8));
-  }, []);
+  const [headAway, setHeadAway] = useState(false);
+  const [perf, setPerf] = useState<PerfStats | null>(null);
+  const [eventsQueued, setEventsQueued] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const frameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // Consecutive counts for events to avoid false positives
-  const missingCountRef = useRef(0);
-  const multipleCountRef = useRef(0);
-
-  // Fingerprint
+  const trackerRef = useRef(new EpisodeTracker());
+  const poseRef = useRef(new HeadPoseBaseline());
+  const timingsRef = useRef<FrameTiming[]>([]);
+  const questionRef = useRef<number | undefined>(currentQuestion);
   const visitorIdRef = useRef<string | null>(null);
+  const lastFocusLossRef = useRef(0);
+
   useEffect(() => {
-    async function loadFingerprint() {
-      try {
-        const fp = await fpPromise.load();
-        const result = await fp.get();
-        visitorIdRef.current = result.visitorId;
-      } catch (err) {
-        console.error('[Proctoring] Failed to load fingerprint:', err);
-      }
-    }
-    loadFingerprint();
+    questionRef.current = currentQuestion;
+  }, [currentQuestion]);
+
+  useEffect(() => {
+    fpPromise
+      .load()
+      .then((fp) => fp.get())
+      .then((r) => (visitorIdRef.current = r.visitorId))
+      .catch(() => undefined);
   }, []);
 
-  // --- Emit Telemetry Event ---
-  const emit = useCallback((eventType: string, metadata: Record<string, unknown> = {}) => {
+  const emit = useCallback((eventType: string, metadata: Record<string, unknown> = {}, timestamp = Date.now()) => {
     enqueueTelemetry({
       eventType,
-      timestamp: Date.now(),
+      timestamp,
       metadata: { ...metadata, visitorId: visitorIdRef.current },
+      questionIndex: questionRef.current,
     });
+    setEventsQueued((n) => n + 1);
   }, []);
 
-  // --- Keystroke Analytics Hook ---
-  useKeystrokeAnalytics({
-    enabled,
-    onAnomaly: emit
-  });
+  useKeystrokeAnalytics({ enabled, onAnomaly: emit });
 
-  // --- Webcam Setup ---
+  // --- Webcam + vision loop ---
   useEffect(() => {
     if (!enabled) return;
-
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastPerfSample = Date.now();
 
     async function startWebcam() {
       try {
-        addLog('Requesting camera permissions...');
-        setDebugInfo('Requesting camera permissions...');
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-          });
-          addLog('Webcam stream obtained with ideal constraints.');
-        } catch (initialErr: any) {
-          console.warn('[Proctoring] Ideal camera constraints failed, trying basic video...', initialErr);
-          addLog(`Ideal camera failed (${initialErr.message || initialErr}). Trying basic video...`);
-          setDebugInfo('Ideal camera failed, trying basic video...');
-          stream = await navigator.mediaDevices.getUserMedia({ video: true });
-          addLog('Webcam stream obtained with basic constraints.');
-        }
-        
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
         if (cancelled) {
-          addLog('Webcam stream cancelled during setup.');
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          addLog('Assigning stream to video.srcObject...');
-          setDebugInfo('Setting video source...');
-          videoRef.current.muted = true;
-          videoRef.current.srcObject = stream;
-          videoRef.current.play()
-            .then(() => {
-              addLog('Video element playing successfully.');
-              setDebugInfo('Webcam active & playing.');
-            })
-            .catch(err => {
-              console.warn('[Proctoring] Video play failed', err);
-              addLog(`Play blocked: ${err.message || err}`);
-              setDebugInfo(`Play blocked: ${err.message || err}. Click page to start.`);
-            });
-        } else {
-          addLog('Warning: videoRef.current is NULL.');
-          setDebugInfo('Video ref not ready yet.');
-        }
+        stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          emit('CAMERA_UNAVAILABLE', { reason: 'track_ended' });
+          setWebcamReady(false);
+        });
         setWebcamReady(true);
-      } catch (err: any) {
-        console.warn('[Proctoring] Webcam access completely denied:', err);
-        addLog(`Webcam error: ${err.message || err}`);
-        setDebugInfo(`Webcam error: ${err.message || err}`);
+        setCameraError(null);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setCameraError(message);
         setWebcamReady(false);
+        if (webcamRequired) emit('CAMERA_UNAVAILABLE', { reason: message.slice(0, 120) });
       }
     }
 
-    // Attempt to play video on any user interaction to bypass autoplay restrictions (e.g. Safari Low Power Mode)
-    function playOnInteraction() {
-      if (videoRef.current && videoRef.current.paused) {
-        addLog('User clicked page. Attempting fallback play()...');
-        videoRef.current.play()
-          .then(() => {
-            addLog('Play succeeded via user interaction.');
-            setDebugInfo('Webcam active (via interaction)');
-            window.removeEventListener('click', playOnInteraction);
-            window.removeEventListener('touchstart', playOnInteraction);
-          })
-          .catch(err => {
-            addLog(`Interaction play failed: ${err.message || err}`);
-            console.warn('[Proctoring] Interaction play failed', err);
-          });
-      }
-    }
-    window.addEventListener('click', playOnInteraction);
-    window.addEventListener('touchstart', playOnInteraction);
-
-    addLog(`Hook activated (sessionId: ${sessionId ? 'provided' : 'none'})`);
-    startWebcam();
-    setDebugInfo('Loading AI models...');
-    addLog('Importing AI models...');
-    loadModels().then(() => {
-      setDebugInfo('AI Models loaded. Monitoring...');
-      addLog('AI Models loaded. Starting monitoring loop.');
-    });
-
-    // Frame capture loop (runs every 1 second)
-    frameIntervalRef.current = setInterval(async () => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-
-      const canvasWidth = 320;
-      const canvasHeight = 240;
-
-      // Self-healing: if video element mounts late (e.g. after fullscreen is entered), assign stream
-      if (video && !video.srcObject && streamRef.current) {
-        console.log('Self-healing: videoRef is now mounted. Assigning stream...');
+    function attachStream(video: HTMLVideoElement) {
+      // The <video> can mount after the stream is ready (e.g. after entering fullscreen)
+      if (streamRef.current && video.srcObject !== streamRef.current) {
         video.muted = true;
         video.srcObject = streamRef.current;
-        video.play()
-          .then(() => console.log('Self-healing: Video playing successfully.'))
-          .catch(err => console.log(`Self-healing: Play failed: ${err.message || err}`));
+        video.play().catch(() => undefined);
       }
+    }
 
-      if (!video || video.readyState < 2) return;
-
-      // If AI models aren't loaded yet, just draw the webcam feed so the user doesn't see a black box
-      if (!modelsLoaded || !faceapi) {
-        if (canvas) {
-          const displaySize = { width: canvasWidth, height: canvasHeight };
-          faceapi.matchDimensions(canvas, displaySize);
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.save();
-            ctx.translate(canvasWidth, 0);
-            ctx.scale(-1, 1);
-            ctx.filter = 'brightness(1.35) contrast(1.25)';
-            ctx.drawImage(video, 0, 0, canvasWidth, canvasHeight);
-            ctx.restore();
-          }
-        }
-        return;
+    function draw(video: HTMLVideoElement, faces: any[], phones: any[]) {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) return;
+      canvas.width = CANVAS_W;
+      canvas.height = CANVAS_H;
+      ctx.save();
+      // mirror so the candidate sees a selfie view; boxes are drawn in the same frame
+      ctx.translate(CANVAS_W, 0);
+      ctx.scale(-1, 1);
+      ctx.filter = 'brightness(1.2) contrast(1.15)';
+      ctx.drawImage(video, 0, 0, CANVAS_W, CANVAS_H);
+      ctx.filter = 'none';
+      const sx = CANVAS_W / (video.videoWidth || CANVAS_W);
+      const sy = CANVAS_H / (video.videoHeight || CANVAS_H);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = faces.length === 1 ? '#00ff66' : '#ffcc00';
+      for (const f of faces) {
+        const b = f.detection.box;
+        ctx.strokeRect(b.x * sx, b.y * sy, b.width * sx, b.height * sy);
       }
+      ctx.strokeStyle = '#ff3333';
+      for (const p of phones) {
+        const [x, y, w, h] = p.bbox;
+        ctx.strokeRect(x * sx, y * sy, w * sx, h * sy);
+      }
+      ctx.restore();
+    }
 
+    async function tick() {
+      if (cancelled) return;
+      const video = videoRef.current;
       try {
-        // 1. Run face & phone detections asynchronously on the raw video stream (un-mirrored)
-        const detections = await faceapi.detectAllFaces(
-          video,
-          new faceapi.SsdMobilenetv1Options({ minConfidence: 0.2 })
-        ).withFaceLandmarks();
+        if (video) attachStream(video);
+        if (video && faceapi && modelsPromise && video.readyState >= 2) {
+          const { faces, phones, timing } = await analyseFrame(video);
+          timingsRef.current.push(timing);
+          if (timingsRef.current.length > 300) timingsRef.current.shift();
 
-        let phoneCount = 0;
-        let phones: any[] = [];
-        if (cocoSsdModel) {
-          const predictions = await cocoSsdModel.detect(video);
-          phones = predictions.filter((p: any) => p.class === 'cell phone');
-          phoneCount = phones.length;
-        }
+          let away = false;
+          if (faces.length === 1) {
+            const pose = estimateHeadPose(faces[0].landmarks.positions);
+            away = pose ? poseRef.current.isAway(pose) : false;
+          }
+          const phoneScore = phones.reduce((m: number, p: any) => Math.max(m, p.score), 0);
+          const events = trackerRef.current.observe({ t: Date.now(), faces: faces.length, phoneScore, headAway: away });
+          for (const e of events) emit(e.eventType, e.metadata, e.timestamp);
 
-        // 2. Draw everything in a single synchronous pass
-        if (canvas) {
-          const displaySize = { width: canvasWidth, height: canvasHeight };
-          faceapi.matchDimensions(canvas, displaySize);
-          const resizedDetections = faceapi.resizeResults(detections, displaySize);
-          const ctx = canvas.getContext('2d');
-          
-          if (ctx) {
-            // Draw video and overlays inside the mirrored coordinate system so they match perfectly!
-            ctx.save();
-            ctx.translate(canvasWidth, 0);
-            ctx.scale(-1, 1);
-            
-            // Draw contrast-enhanced video frame
-            ctx.filter = 'brightness(1.35) contrast(1.25)';
-            ctx.drawImage(video, 0, 0, canvasWidth, canvasHeight);
-            ctx.filter = 'none'; // reset filter for boxes
-            
-            // Draw face bounding boxes & landmarks (auto-mirrored by the canvas scale!)
-            faceapi.draw.drawDetections(canvas, resizedDetections);
-            faceapi.draw.drawFaceLandmarks(canvas, resizedDetections);
-            
-            // Draw phone bounding boxes (auto-mirrored by the canvas scale!)
-            if (phoneCount > 0) {
-              emit('PHONE_DETECTED', { count: phoneCount, confidence: phones[0].score });
-              
-              ctx.strokeStyle = '#ff0000';
-              ctx.lineWidth = 2;
-              ctx.fillStyle = '#ff0000';
-              ctx.font = '11px monospace';
-              const scaleX = canvasWidth / video.videoWidth;
-              const scaleY = canvasHeight / video.videoHeight;
-              phones.forEach((p: any) => {
-                const [x, y, w, h] = p.bbox;
-                ctx.strokeRect(x * scaleX, y * scaleY, w * scaleX, h * scaleY);
-                ctx.fillText(`Phone (${Math.round(p.score * 100)}%)`, x * scaleX + 4, (y * scaleY) > 15 ? (y * scaleY) - 4 : 15);
-              });
-            }
-            
-            ctx.restore(); // Restore context to draw the HUD text without mirroring!
+          setFacesCount(faces.length);
+          setPhonesCount(phones.filter((p: any) => p.score >= 0.5).length);
+          setHeadAway(away);
+          draw(video, faces, phones);
 
-            // Draw high-tech HUD overlay
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-            ctx.fillRect(6, 6, 110, 48);
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(6, 6, 110, 48);
-
-            ctx.font = 'bold 10px Courier New, monospace';
-            
-            // Draw face count
-            ctx.fillStyle = detections.length === 1 ? '#00ff66' : detections.length > 1 ? '#ffcc00' : '#ff3333';
-            ctx.fillText(`👥 Faces: ${detections.length}`, 12, 22);
-
-            // Draw phone count
-            ctx.fillStyle = phoneCount > 0 ? '#ff3333' : '#a0a0b0';
-            ctx.fillText(`📱 Phones: ${phoneCount}`, 12, 38);
+          if (timingsRef.current.length % 5 === 0) setPerf(summariseTimings(timingsRef.current));
+          if (Date.now() - lastPerfSample > PERF_SAMPLE_INTERVAL) {
+            lastPerfSample = Date.now();
+            emit('PERF_SAMPLE', summariseTimings(timingsRef.current) as unknown as Record<string, unknown>);
           }
         }
-
-        // Update states for HTML display
-        setFacesCount(detections.length);
-        setPhonesCount(phoneCount);
-
-        const facesDetected = detections.length;
-        let isHeadAway = false;
-
-        if (facesDetected === 1) {
-          const landmarks = detections[0].landmarks;
-          const nose = landmarks.getNose()[0];
-          const leftEye = landmarks.getLeftEye()[0];
-          const rightEye = landmarks.getRightEye()[0];
-          
-          const eyeCenter = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
-          const eyeDist = rightEye.x - leftEye.x;
-          
-          if (eyeDist > 0 && Math.abs(nose.x - eyeCenter.x) > eyeDist * 0.5) {
-            isHeadAway = true;
-            emit('HEAD_AWAY', { reason: 'eyes_averted' });
-          }
-        }
-
-        // Handle Missing Face
-        if (facesDetected === 0) {
-          missingCountRef.current += 1;
-          if (missingCountRef.current === 10) {
-            emit('FACE_MISSING', { duration: 10 });
-          }
-        } else {
-          missingCountRef.current = 0;
-        }
-
-        // Handle Multiple Faces
-        if (facesDetected > 1) {
-          multipleCountRef.current += 1;
-          if (multipleCountRef.current === 5) {
-            emit('MULTIPLE_FACES', { count: facesDetected });
-          }
-        } else {
-          multipleCountRef.current = 0;
-        }
-
       } catch (err) {
-        console.error('[Proctoring] Face detection error:', err);
+        console.warn('[Proctoring] frame analysis failed', err);
       }
-    }, 1000);
+      if (!cancelled) timer = setTimeout(tick, FRAME_INTERVAL);
+    }
+
+    startWebcam();
+    loadModels()
+      .then(() => !cancelled && setModelsReady(true))
+      .catch((err) => console.error('[Proctoring] model load failed', err));
+    timer = setTimeout(tick, 500);
 
     return () => {
       cancelled = true;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-      if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
-      window.removeEventListener('click', playOnInteraction);
-      window.removeEventListener('touchstart', playOnInteraction);
+      if (timer) clearTimeout(timer);
+      for (const e of trackerRef.current.flush(Date.now())) emit(e.eventType, e.metadata, e.timestamp);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     };
-  }, [enabled, sessionId, hmacSecret, emit, addLog]);
+  }, [enabled, emit, webcamRequired]);
 
-  // --- Browser Event Listeners ---
+  // --- Browser / behavioural signals ---
   useEffect(() => {
     if (!enabled) return;
 
-    // Tab visibility change
-    function handleVisibilityChange() {
-      if (document.hidden) {
-        setTabSwitchCount((c) => c + 1);
-        emit('TAB_SWITCH', { direction: 'away', type: 'visibility' });
-      }
+    // A blur followed by visibilitychange is one switch, not two
+    function focusLost(type: string) {
+      const now = Date.now();
+      if (now - lastFocusLossRef.current < 1500) return;
+      lastFocusLossRef.current = now;
+      setTabSwitchCount((c) => c + 1);
+      emit('TAB_SWITCH', { type });
+    }
+    const onVisibility = () => document.hidden && focusLost('visibility');
+    const onBlur = () => !document.hidden && focusLost('blur');
+
+    function onFullscreenChange() {
+      const fs = !!document.fullscreenElement;
+      setIsFullscreen(fs);
+      if (!fs) emit('FULLSCREEN_EXIT');
     }
 
-    // Window focus lost (Alt+Tab) — only count if document is still visible
-    function handleBlur() {
-      if (!document.hidden) {
-        setTabSwitchCount((c) => c + 1);
-        emit('TAB_SWITCH', { direction: 'away', type: 'blur' });
-      }
+    function onClipboard(e: ClipboardEvent) {
+      if (copyPasteBlocked) e.preventDefault();
+      emit('COPY_PASTE', {
+        action: e.type,
+        blocked: copyPasteBlocked,
+        ...(e.type === 'paste' && { textLength: e.clipboardData?.getData('text')?.length ?? 0 }),
+      });
     }
 
-    // Fullscreen change
-    function handleFullscreenChange() {
-      const isFS = !!document.fullscreenElement;
-      setIsFullscreen(isFS);
-      if (!isFS) {
-        emit('FULLSCREEN_EXIT');
-      }
-    }
-
-    // Copy/paste interception
-    function handleCopy(e: ClipboardEvent) {
+    function onContextMenu(e: MouseEvent) {
       e.preventDefault();
-      emit('COPY_PASTE', { action: 'copy' });
+      emit('CONTEXT_MENU');
     }
 
-    // Paste interception
-    function handlePaste(e: ClipboardEvent) {
-      e.preventDefault();
-      emit('COPY_PASTE', { action: 'paste', textLength: e.clipboardData?.getData('text')?.length ?? 0 });
+    function onKeyDown(e: KeyboardEvent) {
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      const devtools = e.key === 'F12' || (mod && e.shiftKey && ['i', 'j', 'c'].includes(k)) || (e.metaKey && e.altKey && ['i', 'j', 'c'].includes(k));
+      const other = mod && ['u', 'p', 's'].includes(k);
+      if (devtools || other) {
+        e.preventDefault();
+        emit('SHORTCUT_BLOCKED', { key: `${mod ? 'mod+' : ''}${e.shiftKey ? 'shift+' : ''}${e.key}` });
+      }
     }
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleBlur);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('copy', handleCopy);
-    document.addEventListener('paste', handlePaste);
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    let shrunk = false;
+    function onResize() {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        const small = window.innerWidth < window.screen.availWidth * 0.75 || window.innerHeight < window.screen.availHeight * 0.6;
+        if (small && !shrunk) emit('WINDOW_RESIZE', { width: window.innerWidth, height: window.innerHeight });
+        shrunk = small;
+      }, 800);
+    }
+
+    // Window Management API: true when a second display is attached
+    if ((window.screen as any).isExtended === true) emit('MULTI_SCREEN');
+
+    setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('copy', onClipboard);
+    document.addEventListener('cut', onClipboard);
+    document.addEventListener('paste', onClipboard);
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleBlur);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('copy', handleCopy);
-      document.removeEventListener('paste', handlePaste);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('copy', onClipboard);
+      document.removeEventListener('cut', onClipboard);
+      document.removeEventListener('paste', onClipboard);
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+      if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [enabled, emit]);
+  }, [enabled, emit, copyPasteBlocked]);
 
-  // --- Telemetry Flush Timer ---
+  const flush = useCallback(async () => {
+    if (!sessionId || !hmacSecret) return;
+    const result = await flushTelemetry(sessionId, hmacSecret);
+    if (result) {
+      setRiskScore(result.sessionRisk);
+      if (result.level) setRiskLevel(result.level);
+      setEventsQueued(0);
+    }
+  }, [sessionId, hmacSecret]);
+
+  // --- Telemetry flush ---
   useEffect(() => {
     if (!enabled || !sessionId || !hmacSecret) return;
+    const id = setInterval(() => flush().catch((err) => console.error('[Proctoring] flush failed', err)), TELEMETRY_FLUSH_INTERVAL);
+    return () => clearInterval(id);
+  }, [enabled, sessionId, hmacSecret, flush]);
 
-    flushTimerRef.current = setInterval(async () => {
-      try {
-        const result = await flushTelemetry(sessionId, hmacSecret);
-        if (result) {
-          setRiskScore(result.sessionRisk);
-        }
-      } catch (err) {
-        console.error('[Proctoring] Telemetry flush failed:', err);
-      }
-    }, TELEMETRY_FLUSH_INTERVAL);
-
-    return () => {
-      if (flushTimerRef.current) clearInterval(flushTimerRef.current);
-    };
-  }, [enabled, sessionId, hmacSecret]);
-
-  // --- Heartbeat Timer ---
+  // --- Heartbeat ---
   useEffect(() => {
     if (!enabled || !sessionId) return;
-
-    heartbeatTimerRef.current = setInterval(async () => {
-      try {
-        const result = await sendHeartbeat(sessionId);
-        if (result.examLocked) {
-          setIsLocked(true);
-        }
-      } catch (err) {
-        console.error('[Proctoring] Heartbeat failed:', err);
-      }
-    }, HEARTBEAT_INTERVAL);
-
-    return () => {
-      if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
-    };
+    const beat = () =>
+      sendHeartbeat(sessionId)
+        .then((r) => r.examLocked && setIsLocked(true))
+        .catch((err) => console.error('[Proctoring] heartbeat failed', err));
+    beat();
+    const id = setInterval(beat, HEARTBEAT_INTERVAL);
+    return () => clearInterval(id);
   }, [enabled, sessionId]);
+
+  // Expose live stats for the benchmark / e2e harness
+  useEffect(() => {
+    (window as any).__siegeProctoring = { perf, facesCount, phonesCount, headAway, webcamReady, modelsReady };
+  }, [perf, facesCount, phonesCount, headAway, webcamReady, modelsReady]);
+
+  const finish = useCallback(async () => {
+    for (const e of trackerRef.current.flush(Date.now())) emit(e.eventType, e.metadata, e.timestamp);
+    if (timingsRef.current.length) emit('PERF_SAMPLE', summariseTimings(timingsRef.current) as unknown as Record<string, unknown>);
+    await flush().catch(() => undefined);
+  }, [emit, flush]);
 
   return {
     webcamReady,
+    cameraError,
+    modelsReady,
     riskScore,
+    riskLevel,
     isFullscreen,
     isLocked,
     tabSwitchCount,
     videoRef,
     canvasRef,
-    debugInfo,
-    logs,
     facesCount,
     phonesCount,
+    headAway,
+    perf,
+    eventsQueued,
+    finish,
   };
 }

@@ -56,22 +56,16 @@ export function AppShell({
         {user?.role !== "candidate" && (
           <>
             <a 
-              href="/question-bank" 
-              className={`sidebar-link ${currentPath === "/question-bank" ? "active" : ""}`}
+              href="/exams/create" 
+              className={`sidebar-link ${currentPath === "/exams/create" ? "active" : ""}`}
             >
-              <span>📁</span> Question Bank
-            </a>
-            <a 
-              href="/dashboard/plagiarism" 
-              className={`sidebar-link ${currentPath === "/dashboard/plagiarism" ? "active" : ""}`}
-            >
-              <span>🛡️</span> Integrity Reports
+              <span>＋</span> Create Exam
             </a>
             <a 
               href="/dashboard/review" 
-              className={`sidebar-link ${currentPath === "/dashboard/review" ? "active" : ""}`}
+              className={`sidebar-link ${currentPath.startsWith("/dashboard/review") ? "active" : ""}`}
             >
-              <span>📝</span> Review Queue
+              <span>🛡️</span> Integrity Review
             </a>
           </>
         )}
