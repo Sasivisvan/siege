@@ -60,9 +60,9 @@ export function makeRng(seed: number) {
   };
 }
 
-type Rng = ReturnType<typeof makeRng>;
+export type Rng = ReturnType<typeof makeRng>;
 
-function episodes(rng: Rng, out: SimEvent[], start: number, examMs: number, type: string, n: number, secLo: number, secHi: number, extra: Record<string, unknown> = {}) {
+export function episodes(rng: Rng, out: SimEvent[], start: number, examMs: number, type: string, n: number, secLo: number, secHi: number, extra: Record<string, unknown> = {}) {
   for (let i = 0; i < n; i++) {
     out.push({
       eventType: type,
@@ -72,7 +72,7 @@ function episodes(rng: Rng, out: SimEvent[], start: number, examMs: number, type
   }
 }
 
-function counts(rng: Rng, out: SimEvent[], start: number, examMs: number, type: string, n: number, meta: () => Record<string, unknown> = () => ({})) {
+export function counts(rng: Rng, out: SimEvent[], start: number, examMs: number, type: string, n: number, meta: () => Record<string, unknown> = () => ({})) {
   for (let i = 0; i < n; i++) out.push({ eventType: type, timestamp: start + rng.int(0, examMs), metadata: meta() });
 }
 
